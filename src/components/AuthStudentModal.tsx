@@ -26,6 +26,7 @@ interface AuthStudentModalProps {
   onGoogleLogin: () => Promise<void>;
   onLogout: () => Promise<void>;
   onOpenAdminPanel: () => void;
+  onOpenAdminLogin: () => void;
   onEnterClassroom: () => void;
 }
 
@@ -41,6 +42,7 @@ export const AuthStudentModal: React.FC<AuthStudentModalProps> = ({
   onGoogleLogin,
   onLogout,
   onOpenAdminPanel,
+  onOpenAdminLogin,
   onEnterClassroom,
 }) => {
   const [name, setName] = useState('');
@@ -156,8 +158,21 @@ export const AuthStudentModal: React.FC<AuthStudentModalProps> = ({
               onClick={() => void onGoogleLogin()}
               className="w-full py-3 px-4 bg-amber-400 hover:bg-amber-300 text-slate-950 text-sm font-semibold rounded-xl transition-colors"
             >
-              Entrar com Google
+              Entrar com Google (Aluno)
             </button>
+            <div className="pt-3 border-t border-slate-800">
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenAdminLogin();
+                }}
+                className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 bg-slate-950 hover:bg-slate-800 text-emerald-300 border border-emerald-700/70 text-xs font-semibold rounded-xl transition-colors"
+              >
+                <ShieldCheck className="w-4 h-4" />
+                Acesso Administrador (Prof. Aldo · Usuário e Senha)
+              </button>
+            </div>
           </div>
         ) : (
           <div className="mt-5 space-y-6">

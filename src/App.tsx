@@ -53,6 +53,7 @@ import { HeroPhotoLeftOverlay } from './components/HeroPhotoLeftOverlay';
 import { extractStateUf } from './components/StateFlagBadge';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallBanner';
 import { AuthStudentModal } from './components/AuthStudentModal';
+import { AdminAuthModal } from './components/AdminAuthModal';
 import { AdminPanelModal, type AdminTab } from './components/AdminPanelModal';
 import type {
   ConcursoItem,
@@ -88,6 +89,8 @@ export default function App() {
 
   // Modals & Bot
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [adminAuthModalOpen, setAdminAuthModalOpen] = useState(false);
+  const [adminToken, setAdminToken] = useState<string | null>(null);
   const [adminModalOpen, setAdminModalOpen] = useState(false);
   const [adminInitialTab, setAdminInitialTab] = useState<AdminTab>('ai');
   const [botOpen, setBotOpen] = useState(false);
@@ -437,8 +440,19 @@ export default function App() {
 
   async function handleLogout() {
     await signOut(auth);
+    setAdminToken(null);
+    setAdminAuthModalOpen(false);
     setAuthModalOpen(false);
     setAdminModalOpen(false);
+  }
+
+  function openAdminWithGate(targetTab: AdminTab = 'ai') {
+    setAdminInitialTab(targetTab);
+    if (adminToken) {
+      setAdminModalOpen(true);
+    } else {
+      setAdminAuthModalOpen(true);
+    }
   }
 
   function handleToggleCompare(item: ConcursoItem) {
@@ -565,16 +579,15 @@ export default function App() {
             <button
               type="button"
               onClick={() => {
-                if (isAdmin) {
-                  setAdminInitialTab('ai');
-                  setAdminModalOpen(true);
+                if (isAdmin || adminToken) {
+                  openAdminWithGate('ai');
                 } else {
                   setAuthModalOpen(true);
                 }
               }}
               className="px-4 py-2 text-xs font-semibold text-slate-950 bg-amber-400 hover:bg-amber-300 rounded-lg transition-colors whitespace-nowrap shrink-0"
             >
-              {isAdmin
+              {isAdmin || adminToken
                 ? 'Painel Prof. Aldo'
                 : firebaseUser
                 ? 'Área do Aluno'
@@ -784,13 +797,10 @@ export default function App() {
                     {userProfile ? `Olá, ${userProfile.name.split(' ')[0]}` : 'Completar Cadastro'}
                   </button>
                 )}
-                {isAdmin && (
+                {(isAdmin || adminToken) && (
                   <button
                     type="button"
-                    onClick={() => {
-                      setAdminInitialTab('ai');
-                      setAdminModalOpen(true);
-                    }}
+                    onClick={() => openAdminWithGate('ai')}
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-emerald-100 bg-emerald-900/70 hover:bg-emerald-800/80 border border-emerald-700 rounded-lg transition-colors whitespace-nowrap"
                   >
                     <ShieldCheck className="w-4 h-4" />
@@ -843,9 +853,8 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => {
-                    if (isAdmin) {
-                      setAdminInitialTab('certificates');
-                      setAdminModalOpen(true);
+                    if (isAdmin || adminToken) {
+                      openAdminWithGate('certificates');
                     } else {
                       setAuthModalOpen(true);
                     }
@@ -1045,10 +1054,8 @@ export default function App() {
         certificates={certificates.filter((c) => !firebaseUser || c.userId === firebaseUser.uid)}
         onGoogleLogin={handleGoogleLogin}
         onLogout={handleLogout}
-        onOpenAdminPanel={() => {
-          setAdminInitialTab('ai');
-          setAdminModalOpen(true);
-        }}
+        onOpenAdminPanel={() => openAdminWithGate('ai')}
+        onOpenAdminLogin={() => setAdminAuthModalOpen(true)}
         onEnterClassroom={() => {
           setAuthModalOpen(false);
           setActiveTab('sabado');
@@ -1058,20 +1065,35 @@ export default function App() {
         }}
       />
 
+      {/* Admin Username + Password Auth Modal */}
+      <AdminAuthModal
+        open={adminAuthModalOpen}
+        onClose={() => setAdminAuthModalOpen(false)}
+        onAuthenticated={(token) => {
+          setAdminToken(token);
+          setAdminAuthModalOpen(false);
+          setAdminModalOpen(true);
+        }}
+      />
+
       {/* Prof. Aldo Admin Panel */}
-      {isAdmin && firebaseUser && (
+      {((isAdmin && firebaseUser) || adminToken) && adminToken && (
         <AdminPanelModal
           open={adminModalOpen}
           onClose={() => setAdminModalOpen(false)}
-          adminUid={firebaseUser.uid}
+          adminUid={firebaseUser?.uid || 'admin_session'}
+          adminToken={adminToken}
+          isFirebaseAdmin={Boolean(isAdmin && firebaseUser)}
           platformConfig={platformConfig}
           packages={packages}
           materials={materials}
           orders={orders}
           students={students}
+          entitlements={entitlements}
           certificates={certificates}
           concursos={floatingTickerConcursos}
           initialTab={adminInitialTab}
+          onConnectGoogleAdmin={handleGoogleLogin}
           onEnterClassroom={() => {
             setAdminModalOpen(false);
             setActiveTab('sabado');

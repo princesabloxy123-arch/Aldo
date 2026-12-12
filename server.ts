@@ -25,6 +25,81 @@ if (!fs.existsSync(RECEIPTS_DIR)) {
   fs.mkdirSync(RECEIPTS_DIR, { recursive: true });
 }
 
+const RUNTIME_SESSION_SECRET =
+  process.env.ADMIN_SESSION_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
+
+interface ClaimedAdminRecord {
+  username: string;
+  salt: string;
+  passwordHash: string;
+}
+
+let claimedAdmin: ClaimedAdminRecord | null = null;
+
+function sha256Equal(a: string, b: string): boolean {
+  const hashA = crypto.createHash('sha256').update(a).digest();
+  const hashB = crypto.createHash('sha256').update(b).digest();
+  return crypto.timingSafeEqual(hashA, hashB);
+}
+
+function getEnvAdminConfig() {
+  const envPasscode = process.env.ADMIN_PASSCODE?.trim() || '';
+  const envUsername = process.env.ADMIN_USERNAME?.trim() || '';
+  return { envPasscode, envUsername };
+}
+
+function signAdminToken(username: string): { token: string; expiresAt: number } {
+  const expiresAt = Date.now() + 8 * 60 * 60 * 1000;
+  const payload = Buffer.from(
+    JSON.stringify({ sub: username, role: 'admin', exp: expiresAt })
+  ).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', RUNTIME_SESSION_SECRET)
+    .update(payload)
+    .digest('base64url');
+  return { token: `${payload}.${sig}`, expiresAt };
+}
+
+function verifyAdminToken(authHeader?: string): { username: string; exp: number } | null {
+  if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
+  const token = authHeader.slice(7).trim();
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [payload, sig] = parts;
+  const expectedSig = crypto
+    .createHmac('sha256', RUNTIME_SESSION_SECRET)
+    .update(payload)
+    .digest('base64url');
+  if (!sha256Equal(sig, expectedSig)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+    if (
+      !parsed ||
+      parsed.role !== 'admin' ||
+      typeof parsed.sub !== 'string' ||
+      typeof parsed.exp !== 'number' ||
+      parsed.exp <= Date.now()
+    ) {
+      return null;
+    }
+    return { username: parsed.sub, exp: parsed.exp };
+  } catch {
+    return null;
+  }
+}
+
+function requireAdminBearer(
+  req: express.Request,
+  res: express.Response,
+  next: express.NextFunction
+) {
+  const verified = verifyAdminToken(req.headers.authorization);
+  if (!verified) {
+    return res.status(401).json({ error: 'Sessão de administrador necessária.' });
+  }
+  return next();
+}
+
 interface ConcursoCacheEntry {
   timestamp: number;
   data: {
@@ -548,6 +623,87 @@ async function startServer() {
     res.json({ ok: true, service: 'prof-aldo-mauricio', timestamp: new Date().toISOString() });
   });
 
+  // Admin Authentication (Environment passcode or one-time first-run claim; Bearer token in memory)
+  app.get('/api/admin/auth/status', (req, res) => {
+    const { envPasscode } = getEnvAdminConfig();
+    const verified = verifyAdminToken(req.headers.authorization);
+    res.json({
+      configured: Boolean(envPasscode || claimedAdmin),
+      source: envPasscode ? 'env' : claimedAdmin ? 'claimed' : 'unclaimed',
+      authenticated: Boolean(verified),
+      username: verified?.username || null,
+    });
+  });
+
+  app.post('/api/admin/auth/claim', (req, res) => {
+    const { envPasscode } = getEnvAdminConfig();
+    if (envPasscode || claimedAdmin) {
+      return res.status(409).json({
+        error: 'A senha de administrador já está configurada. Faça login normalmente.',
+      });
+    }
+
+    const username = typeof req.body?.username === 'string' ? req.body.username.trim() : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    if (username.length < 2 || username.length > 60) {
+      return res.status(400).json({ error: 'Informe um usuário válido (mínimo 2 caracteres).' });
+    }
+    if (password.length < 4 || password.length > 100) {
+      return res.status(400).json({ error: 'A senha deve ter entre 4 e 100 caracteres.' });
+    }
+
+    const salt = crypto.randomBytes(16).toString('hex');
+    const passwordHash = crypto.scryptSync(password, salt, 64).toString('hex');
+    claimedAdmin = {
+      username: username.toLowerCase(),
+      salt,
+      passwordHash,
+    };
+
+    const { token, expiresAt } = signAdminToken(claimedAdmin.username);
+    return res.json({ token, username: claimedAdmin.username, expiresAt });
+  });
+
+  app.post('/api/admin/auth/login', (req, res) => {
+    const username = typeof req.body?.username === 'string' ? req.body.username.trim() : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    if (!username || !password) {
+      return res.status(400).json({ error: 'Informe o usuário e a senha do administrador.' });
+    }
+
+    const { envPasscode, envUsername } = getEnvAdminConfig();
+    if (envPasscode) {
+      const userOk = envUsername
+        ? sha256Equal(username.toLowerCase(), envUsername.toLowerCase())
+        : true;
+      const passOk = sha256Equal(password, envPasscode);
+      if (!userOk || !passOk) {
+        return res.status(401).json({ error: 'Usuário ou senha de administrador incorretos.' });
+      }
+      const { token, expiresAt } = signAdminToken(username);
+      return res.json({ token, username, expiresAt });
+    }
+
+    if (!claimedAdmin) {
+      return res.status(403).json({
+        error: 'Defina primeiro o usuário e a senha do administrador.',
+        needsClaim: true,
+      });
+    }
+
+    const userOk = sha256Equal(username.toLowerCase(), claimedAdmin.username);
+    const derived = crypto.scryptSync(password, claimedAdmin.salt, 64);
+    const expected = Buffer.from(claimedAdmin.passwordHash, 'hex');
+    const passOk = derived.length === expected.length && crypto.timingSafeEqual(derived, expected);
+
+    if (!userOk || !passOk) {
+      return res.status(401).json({ error: 'Usuário ou senha de administrador incorretos.' });
+    }
+
+    const { token, expiresAt } = signAdminToken(claimedAdmin.username);
+    return res.json({ token, username: claimedAdmin.username, expiresAt });
+  });
+
   // API: Live Open Concursos from PCI Concursos (excluding closed/expired contests)
   app.get('/api/concursos', async (req, res) => {
     const ufRaw = String(req.query.uf || 'MACAPA').toUpperCase();
@@ -882,17 +1038,18 @@ Responda estritamente em JSON válido em Português (Brasil).`;
   });
 
   // API: Admin AI Generator (Word / PDF Ready Apostila)
-  app.post('/api/admin/generate-material', async (req, res) => {
+  app.post('/api/admin/generate-material', requireAdminBearer, async (req, res) => {
     try {
-      const { concursoTitle, state, banca, subject, topics, includeQuestions } = req.body || {};
-      if (!subject || !concursoTitle) {
+      const { concursoTitle, concurso, state, banca, subject, topics, includeQuestions } = req.body || {};
+      const resolvedConcurso = concursoTitle || concurso;
+      if (!subject || !resolvedConcurso) {
         return res.status(400).json({ error: 'Informe a disciplina e o concurso de destino.' });
       }
 
       const prompt = `Você é o Professor e Mestre Aldo Maurício (referência em Macapá/AP e concursos em todo o Brasil).
 Crie uma apostila completa, didática e pronta para exportação em Word e PDF para seus alunos cadastrados.
 
-Concurso/Edital Alvo: ${concursoTitle}
+Concurso/Edital Alvo: ${resolvedConcurso}
 Estado: ${state || 'AP / Nacional'}
 Banca Examinadora: ${banca || 'FGV / Cebraspe / FCC'}
 Disciplina: ${subject}

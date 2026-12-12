@@ -2,19 +2,31 @@ import React, { useEffect, useState } from 'react';
 import {
   Award,
   CheckCircle2,
+  Copy,
   Download,
   FilePlus2,
   FileText,
+  KeyRound,
+  PackageCheck,
   PackagePlus,
   QrCode,
+  RefreshCw,
+  Search,
+  ShieldCheck,
   Sparkles,
   Users,
   Video,
   X,
   XCircle,
 } from 'lucide-react';
-import { doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
-import { db, formatCurrencyBRL, handleFirestoreError, OperationType } from '../lib/firebase';
+import { deleteDoc, doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
+import {
+  db,
+  formatCurrencyBRL,
+  generateStudentDownloadPin,
+  handleFirestoreError,
+  OperationType,
+} from '../lib/firebase';
 import { downloadAsPdf, downloadAsWord, downloadCertificatePdf } from '../lib/exporters';
 import { SEED_MATERIALS } from '../data/initialCatalog';
 import type {
@@ -24,6 +36,7 @@ import type {
   PlatformConfig,
   StudyMaterial,
   StudyPackage,
+  UserEntitlement,
   UserProfile,
 } from '../types';
 
@@ -31,15 +44,19 @@ interface AdminPanelModalProps {
   open: boolean;
   onClose: () => void;
   adminUid: string;
+  adminToken: string | null;
+  isFirebaseAdmin: boolean;
   platformConfig: PlatformConfig;
   packages: StudyPackage[];
   materials: StudyMaterial[];
   orders: PaymentOrder[];
   students: UserProfile[];
+  entitlements: UserEntitlement[];
   certificates: HonorCertificate[];
   concursos?: ConcursoItem[];
   initialTab?: AdminTab;
   onEnterClassroom?: () => void;
+  onConnectGoogleAdmin?: () => Promise<void>;
 }
 
 export type AdminTab =
@@ -55,15 +72,19 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   open,
   onClose,
   adminUid,
+  adminToken,
+  isFirebaseAdmin,
   platformConfig,
   packages,
   materials,
   orders,
   students,
+  entitlements,
   certificates,
   concursos = [],
   initialTab,
   onEnterClassroom,
+  onConnectGoogleAdmin,
 }) => {
   const [tab, setTab] = useState<AdminTab>(initialTab || 'ai');
 
@@ -128,6 +149,11 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   const [certMsg, setCertMsg] = useState<string | null>(null);
   const [certIssuing, setCertIssuing] = useState(false);
 
+  const [studentSearch, setStudentSearch] = useState('');
+  const [passwordDrafts, setPasswordDrafts] = useState<Record<string, string>>({});
+  const [studentActionMsg, setStudentActionMsg] = useState<string | null>(null);
+  const [copiedStudentMsg, setCopiedStudentMsg] = useState(false);
+
   useEffect(() => {
     if (open && initialTab) {
       setTab(initialTab);
@@ -161,7 +187,10 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
     try {
       const res = await fetch('/api/admin/generate-material', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(adminToken ? { Authorization: `Bearer ${adminToken}` } : {}),
+        },
         body: JSON.stringify({
           concursoTitle: aiConcurso,
           state: aiState,
@@ -294,7 +323,10 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
     try {
       const res = await fetch('/api/admin/generate-material', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(adminToken ? { Authorization: `Bearer ${adminToken}` } : {}),
+        },
         body: JSON.stringify({
           concurso: concursoName,
           state: selected?.state || pdfState,
@@ -455,20 +487,104 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
     }
   }
 
-  async function handleGrantMaterialToStudent(studentUid: string, materialId: string) {
-    const entId = `${studentUid}_${materialId}`;
+  async function handleGrantMaterialToStudent(student: UserProfile, materialId: string) {
+    const entId = `${student.uid}_${materialId}`;
+    const mat = materials.find((m) => m.id === materialId);
     try {
       await setDoc(doc(db, 'entitlements', entId), {
         id: entId,
-        userId: studentUid,
+        userId: student.uid,
         itemType: 'material',
         itemId: materialId,
         orderId: 'manual_admin_release',
         grantedBy: adminUid,
         createdAt: serverTimestamp(),
       });
+      setStudentActionMsg(
+        `Material "${mat?.title || materialId}" liberado para ${student.name} (Senha: ${student.downloadPassword}).`
+      );
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `entitlements/${entId}`);
+    }
+  }
+
+  async function handleGrantPackageToStudent(student: UserProfile, packageId: string) {
+    const pkg = packages.find((p) => p.id === packageId);
+    if (!pkg) return;
+    const pkgEntId = `${student.uid}_${pkg.id}`;
+    try {
+      await setDoc(doc(db, 'entitlements', pkgEntId), {
+        id: pkgEntId,
+        userId: student.uid,
+        itemType: 'package',
+        itemId: pkg.id,
+        orderId: 'manual_admin_package_release',
+        grantedBy: adminUid,
+        createdAt: serverTimestamp(),
+      });
+
+      for (const matId of pkg.includedMaterialIds) {
+        const matEntId = `${student.uid}_${matId}`;
+        await setDoc(doc(db, 'entitlements', matEntId), {
+          id: matEntId,
+          userId: student.uid,
+          itemType: 'material',
+          itemId: matId,
+          orderId: 'manual_admin_package_release',
+          grantedBy: adminUid,
+          createdAt: serverTimestamp(),
+        });
+      }
+
+      if (pkg.includesSaturdayLive && !student.saturdayAccess) {
+        await updateDoc(doc(db, 'users', student.uid), {
+          saturdayAccess: true,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      setStudentActionMsg(
+        `Pacote "${pkg.title}" (+${pkg.includedMaterialIds.length} PDFs${pkg.includesSaturdayLive ? ' e Sala ao Vivo' : ''}) liberado para ${student.name}! Senha do aluno: ${student.downloadPassword}`
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `entitlements/${pkgEntId}`);
+    }
+  }
+
+  async function handleRevokeEntitlement(entId: string, label: string) {
+    try {
+      await deleteDoc(doc(db, 'entitlements', entId));
+      setStudentActionMsg(`Liberação de "${label}" removida.`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `entitlements/${entId}`);
+    }
+  }
+
+  async function handleUpdateStudentPassword(student: UserProfile, customPassword?: string) {
+    const nextPassword = (
+      customPassword ??
+      passwordDrafts[student.uid] ??
+      generateStudentDownloadPin()
+    )
+      .trim()
+      .slice(0, 32);
+
+    if (nextPassword.length < 4) {
+      setStudentActionMsg('A senha do usuário deve ter no mínimo 4 caracteres.');
+      return;
+    }
+
+    try {
+      await updateDoc(doc(db, 'users', student.uid), {
+        downloadPassword: nextPassword,
+        updatedAt: serverTimestamp(),
+      });
+      setPasswordDrafts((prev) => ({ ...prev, [student.uid]: nextPassword }));
+      setStudentActionMsg(
+        `Nova senha "${nextPassword}" gerada e salva para ${student.name} (${student.email}).`
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `users/${student.uid}`);
     }
   }
 
@@ -626,6 +742,28 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-6 space-y-6">
+          {!isFirebaseAdmin && (
+            <div className="p-4 bg-amber-950/60 border border-amber-500/60 rounded-xl flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-0.5 min-w-0">
+                <p className="text-xs font-bold text-amber-300 flex items-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4 shrink-0" />
+                  Conecte a conta Google do Administrador para sincronizar alunos e pacotes na nuvem
+                </p>
+                <p className="text-xs text-slate-200">
+                  Acesso por usuário e senha verificado. Para listar alunos cadastrados, gerar senhas e liberar pacotes no banco da nuvem, conecte a conta Google autorizada.
+                </p>
+              </div>
+              {onConnectGoogleAdmin && (
+                <button
+                  type="button"
+                  onClick={() => void onConnectGoogleAdmin()}
+                  className="px-4 py-2 text-xs font-bold bg-amber-400 hover:bg-amber-300 text-slate-950 rounded-lg whitespace-nowrap shrink-0"
+                >
+                  Conectar Google Admin
+                </button>
+              )}
+            </div>
+          )}
           {tab === 'add-pdf' && (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
               <form onSubmit={handleAddManualPdfWord} className="space-y-3.5 bg-slate-950 p-5 rounded-xl border border-slate-800">
@@ -1324,70 +1462,218 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
 
           {tab === 'students' && (
             <div className="space-y-4">
-              <h3 className="text-base font-semibold text-white">
-                Alunos Cadastrados, Senhas Individuais e Liberação Manual
-              </h3>
-              <div className="overflow-x-auto border border-slate-800 rounded-xl">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-950 text-slate-200">
-                    <tr>
-                      <th className="px-4 py-3 font-semibold">Aluno</th>
-                      <th className="px-4 py-3 font-semibold">Estado / Foco</th>
-                      <th className="px-4 py-3 font-semibold">Senha de Download</th>
-                      <th className="px-4 py-3 font-semibold">Sábado ao Vivo</th>
-                      <th className="px-4 py-3 font-semibold">Liberar PDF</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-800 bg-slate-900">
-                    {students.map((st) => (
-                      <tr key={st.uid}>
-                        <td className="px-4 py-3">
-                          <p className="font-semibold text-white">{st.name}</p>
-                          <p className="text-slate-400">{st.email} · {st.phone || 'Sem WhatsApp'}</p>
-                        </td>
-                        <td className="px-4 py-3 text-slate-200">
-                          {st.targetState} · {st.targetConcurso}
-                        </td>
-                        <td className="px-4 py-3 font-mono font-semibold text-amber-300">
-                          {st.downloadPassword}
-                        </td>
-                        <td className="px-4 py-3">
-                          <button
-                            type="button"
-                            onClick={() => void handleToggleSaturdayAccess(st)}
-                            className={`px-2.5 py-1 rounded-md font-medium ${
-                              st.saturdayAccess
-                                ? 'bg-emerald-900/70 text-emerald-200'
-                                : 'bg-slate-800 text-slate-300'
-                            }`}
-                          >
-                            {st.saturdayAccess ? 'Liberado' : 'Bloqueado (Liberar)'}
-                          </button>
-                        </td>
-                        <td className="px-4 py-3">
-                          <select
-                            defaultValue=""
-                            onChange={(e) => {
-                              if (e.target.value) {
-                                void handleGrantMaterialToStudent(st.uid, e.target.value);
-                                e.target.value = '';
-                              }
-                            }}
-                            className="px-2 py-1 border border-slate-700 rounded-md bg-slate-950 text-white text-xs max-w-[200px]"
-                          >
-                            <option value="">Selecionar PDF p/ liberar...</option>
-                            {materials.map((m) => (
-                              <option key={m.id} value={m.id}>
-                                {m.title}
-                              </option>
-                            ))}
-                          </select>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-base font-semibold text-white">
+                    Gerar Senhas dos Usuários &amp; Liberar Pacotes e PDFs
+                  </h3>
+                  <p className="text-xs text-slate-300">
+                    Gere ou personalize a senha individual de download do aluno, libere pacotes inteiros (com todos os PDFs incluídos) ou dê acesso à Sala dos Alunos.
+                  </p>
+                </div>
+                <div className="relative w-full sm:w-64 shrink-0">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={studentSearch}
+                    onChange={(e) => setStudentSearch(e.target.value)}
+                    placeholder="Buscar aluno..."
+                    className="w-full pl-8 pr-3 py-2 text-xs bg-slate-950 border border-slate-700 rounded-lg text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  />
+                </div>
               </div>
+
+              {studentActionMsg && (
+                <div className="p-3 bg-emerald-950/60 border border-emerald-600/70 rounded-xl flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-100">
+                  <span>{studentActionMsg}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard.writeText(studentActionMsg);
+                      setCopiedStudentMsg(true);
+                      setTimeout(() => setCopiedStudentMsg(false), 2000);
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold bg-emerald-400 text-slate-950 rounded-md shrink-0"
+                  >
+                    <Copy className="w-3 h-3" />
+                    {copiedStudentMsg ? 'Copiado!' : 'Copiar'}
+                  </button>
+                </div>
+              )}
+
+              {students.length === 0 ? (
+                <div className="p-6 bg-slate-950 border border-slate-800 rounded-xl text-center text-xs text-slate-300">
+                  {isFirebaseAdmin
+                    ? 'Nenhum aluno cadastrado ainda. Assim que os usuários entrarem na Área do Aluno, aparecerão aqui para geração de senha e liberação de pacotes.'
+                    : 'Conecte o Google Admin acima para visualizar e gerenciar os alunos cadastrados.'}
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {students
+                    .filter((st) => {
+                      if (!studentSearch.trim()) return true;
+                      const q = studentSearch.toLowerCase();
+                      return `${st.name} ${st.email} ${st.phone} ${st.targetState} ${st.targetConcurso}`
+                        .toLowerCase()
+                        .includes(q);
+                    })
+                    .map((st) => {
+                      const studentEnts = entitlements.filter((e) => e.userId === st.uid);
+                      const unlockedPackages = studentEnts.filter((e) => e.itemType === 'package');
+                      const unlockedMaterials = studentEnts.filter((e) => e.itemType === 'material');
+                      const currentDraft = passwordDrafts[st.uid] ?? st.downloadPassword;
+
+                      return (
+                        <div
+                          key={st.uid}
+                          className="p-4 bg-slate-950 border border-slate-800 rounded-xl space-y-3"
+                        >
+                          <div className="flex flex-wrap items-start justify-between gap-3">
+                            <div className="min-w-0">
+                              <p className="text-sm font-semibold text-white">{st.name}</p>
+                              <p className="text-xs text-slate-400">
+                                {st.email} · {st.phone || 'Sem WhatsApp'} · Foco: {st.targetState} ({st.targetConcurso})
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => void handleToggleSaturdayAccess(st)}
+                              className={`px-3 py-1.5 rounded-lg text-xs font-semibold shrink-0 ${
+                                st.saturdayAccess
+                                  ? 'bg-emerald-900/70 text-emerald-200 border border-emerald-700'
+                                  : 'bg-slate-800 text-slate-300 border border-slate-700'
+                              }`}
+                            >
+                              Sala ao Vivo: {st.saturdayAccess ? 'Liberado' : 'Bloqueado (Liberar)'}
+                            </button>
+                          </div>
+
+                          <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 pt-2 border-t border-slate-800/80">
+                            {/* Generate / Edit Student Password */}
+                            <div className="bg-slate-900 border border-slate-800 rounded-lg p-3 space-y-2">
+                              <label className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-300">
+                                <KeyRound className="w-3.5 h-3.5" />
+                                Senha do Usuário (Download)
+                              </label>
+                              <div className="flex items-center gap-1.5">
+                                <input
+                                  type="text"
+                                  value={currentDraft}
+                                  onChange={(e) =>
+                                    setPasswordDrafts((prev) => ({
+                                      ...prev,
+                                      [st.uid]: e.target.value,
+                                    }))
+                                  }
+                                  className="flex-1 min-w-0 px-2.5 py-1.5 text-xs font-mono font-bold bg-slate-950 border border-slate-700 rounded-md text-amber-300 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void handleUpdateStudentPassword(st, generateStudentDownloadPin())
+                                  }
+                                  title="Gerar nova senha automática e salvar"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-bold bg-amber-400 hover:bg-amber-300 text-slate-950 rounded-md whitespace-nowrap"
+                                >
+                                  <RefreshCw className="w-3 h-3" />
+                                  Gerar
+                                </button>
+                                {currentDraft !== st.downloadPassword && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleUpdateStudentPassword(st, currentDraft)}
+                                    className="px-2.5 py-1.5 text-[11px] font-bold bg-emerald-500 hover:bg-emerald-400 text-slate-950 rounded-md"
+                                  >
+                                    Salvar
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+
+                            {/* Release Packages */}
+                            <div className="bg-slate-900 border border-slate-800 rounded-lg p-3 space-y-2">
+                              <label className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-300">
+                                <PackageCheck className="w-3.5 h-3.5" />
+                                Liberar Pacote Completo
+                              </label>
+                              <select
+                                defaultValue=""
+                                onChange={(e) => {
+                                  if (e.target.value) {
+                                    void handleGrantPackageToStudent(st, e.target.value);
+                                    e.target.value = '';
+                                  }
+                                }}
+                                className="w-full px-2.5 py-1.5 border border-slate-700 rounded-md bg-slate-950 text-white text-xs"
+                              >
+                                <option value="">Selecionar pacote p/ liberar...</option>
+                                {packages.map((p) => (
+                                  <option key={p.id} value={p.id}>
+                                    {p.title} ({formatCurrencyBRL(p.priceCents)})
+                                  </option>
+                                ))}
+                              </select>
+                              {unlockedPackages.length > 0 && (
+                                <div className="flex flex-wrap gap-1 pt-0.5">
+                                  {unlockedPackages.map((ent) => {
+                                    const pkgObj = packages.find((p) => p.id === ent.itemId);
+                                    const label = pkgObj?.title || ent.itemId;
+                                    return (
+                                      <span
+                                        key={ent.id}
+                                        className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold bg-emerald-950/80 border border-emerald-700 text-emerald-200 rounded"
+                                      >
+                                        <span className="truncate max-w-[140px]">{label}</span>
+                                        <button
+                                          type="button"
+                                          onClick={() => void handleRevokeEntitlement(ent.id, label)}
+                                          aria-label={`Remover pacote ${label}`}
+                                          className="text-emerald-300 hover:text-white"
+                                        >
+                                          <X className="w-2.5 h-2.5" />
+                                        </button>
+                                      </span>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Release Individual PDF/Word */}
+                            <div className="bg-slate-900 border border-slate-800 rounded-lg p-3 space-y-2">
+                              <label className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-200">
+                                <FileText className="w-3.5 h-3.5 text-amber-400" />
+                                Liberar PDF / Word Avulso
+                              </label>
+                              <select
+                                defaultValue=""
+                                onChange={(e) => {
+                                  if (e.target.value) {
+                                    void handleGrantMaterialToStudent(st, e.target.value);
+                                    e.target.value = '';
+                                  }
+                                }}
+                                className="w-full px-2.5 py-1.5 border border-slate-700 rounded-md bg-slate-950 text-white text-xs"
+                              >
+                                <option value="">Selecionar PDF p/ liberar...</option>
+                                {materials.map((m) => (
+                                  <option key={m.id} value={m.id}>
+                                    {m.title}
+                                  </option>
+                                ))}
+                              </select>
+                              {unlockedMaterials.length > 0 && (
+                                <p className="text-[10px] text-emerald-300">
+                                  {unlockedMaterials.length} PDF(s)/Word(s) liberado(s) para este aluno
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                </div>
+              )}
             </div>
           )}
 
