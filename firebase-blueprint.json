@@ -1,0 +1,226 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Cadastro do aluno ou administrador na plataforma do Prof. Aldo Maurício.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "targetState": { "type": "string", "minLength": 2, "maxLength": 4 },
+        "targetConcurso": { "type": "string", "maxLength": 160 },
+        "downloadPassword": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "role": { "type": "string", "enum": ["student", "admin"] },
+        "saturdayAccess": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "name", "email", "targetState", "downloadPassword", "role", "saturdayAccess", "createdAt", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Registro de administradores autorizados.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "PlatformConfig": {
+      "title": "PlatformConfig",
+      "description": "Configurações globais de Pix do Prof. Aldo e Sala de Sábado.",
+      "type": "object",
+      "properties": {
+        "pixKey": { "type": "string", "maxLength": 180 },
+        "pixReceiverName": { "type": "string", "maxLength": 120 },
+        "pixBank": { "type": "string", "maxLength": 80 },
+        "pixWhatsApp": { "type": "string", "maxLength": 32 },
+        "pixEnabled": { "type": "boolean" },
+        "pixInstructions": { "type": "string", "maxLength": 1000 },
+        "saturdayMeetUrl": { "type": "string", "maxLength": 300 },
+        "saturdaySchedule": { "type": "string", "maxLength": 120 },
+        "saturdayTopic": { "type": "string", "maxLength": 200 },
+        "saturdayLiveActive": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["pixEnabled", "pixInstructions", "saturdaySchedule", "saturdayTopic", "saturdayLiveActive", "updatedAt"]
+    },
+    "StudyPackage": {
+      "title": "StudyPackage",
+      "description": "Pacote de preços com múltiplos PDFs e acessos para concursos.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "subtitle": { "type": "string", "maxLength": 240 },
+        "description": { "type": "string", "maxLength": 1500 },
+        "priceCents": { "type": "integer" },
+        "stateFocus": { "type": "string", "maxLength": 20 },
+        "targetConcursos": { "type": "string", "maxLength": 300 },
+        "includedMaterialIds": { "type": "array" },
+        "includesSaturdayLive": { "type": "boolean" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "description", "priceCents", "stateFocus", "targetConcursos", "includedMaterialIds", "includesSaturdayLive", "active", "createdAt", "updatedAt"]
+    },
+    "StudyMaterial": {
+      "title": "StudyMaterial",
+      "description": "Metadados públicos de apostila PDF ou Word preparada pelo Prof. Aldo.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 180 },
+        "subject": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "targetConcurso": { "type": "string", "minLength": 2, "maxLength": 180 },
+        "targetState": { "type": "string", "minLength": 2, "maxLength": 20 },
+        "banca": { "type": "string", "maxLength": 80 },
+        "summary": { "type": "string", "maxLength": 1000 },
+        "lawsIncluded": { "type": "string", "maxLength": 500 },
+        "packageId": { "type": "string", "maxLength": 128 },
+        "priceCents": { "type": "integer" },
+        "isFree": { "type": "boolean" },
+        "fileType": { "type": "string", "enum": ["pdf", "word", "both"] },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "subject", "targetConcurso", "targetState", "summary", "lawsIncluded", "priceCents", "isFree", "fileType", "active", "createdAt", "updatedAt"]
+    },
+    "MaterialPayload": {
+      "title": "MaterialPayload",
+      "description": "Conteúdo completo protegido de apostila PDF ou Word liberado após confirmação.",
+      "type": "object",
+      "properties": {
+        "materialId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "contentMarkdown": { "type": "string", "maxLength": 120000 },
+        "externalFileUrl": { "type": "string", "maxLength": 500 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["materialId", "contentMarkdown", "updatedAt"]
+    },
+    "PaymentOrder": {
+      "title": "PaymentOrder",
+      "description": "Pedido via Pix com envio de comprovante pelo aluno e aprovação do Prof. Aldo.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "userEmail": { "type": "string", "format": "email", "maxLength": 160 },
+        "userPhone": { "type": "string", "maxLength": 32 },
+        "itemType": { "type": "string", "enum": ["package", "material"] },
+        "itemId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "itemTitle": { "type": "string", "minLength": 2, "maxLength": 180 },
+        "amountCents": { "type": "integer" },
+        "receiptUrl": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "receiptNote": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "adminNote": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "userName", "userEmail", "itemType", "itemId", "itemTitle", "amountCents", "receiptUrl", "status", "createdAt", "updatedAt"]
+    },
+    "UserEntitlement": {
+      "title": "UserEntitlement",
+      "description": "Permissão de acesso liberada para download de PDF/Word ou pacote.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 260, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "itemType": { "type": "string", "enum": ["package", "material"] },
+        "itemId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderId": { "type": "string", "maxLength": 128 },
+        "grantedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "itemType", "itemId", "grantedBy", "createdAt"]
+    },
+    "QuestionItem": {
+      "title": "QuestionItem",
+      "description": "Questão comentada estilo Gran Cursos associada a um edital específico.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subject": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "topic": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "recommendedFor": { "type": "string", "minLength": 2, "maxLength": 240 },
+        "banca": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "year": { "type": "integer" },
+        "statement": { "type": "string", "minLength": 10, "maxLength": 2000 },
+        "options": { "type": "array" },
+        "correctIndex": { "type": "integer" },
+        "commentary": { "type": "string", "minLength": 5, "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "subject", "topic", "recommendedFor", "banca", "year", "statement", "options", "correctIndex", "commentary", "createdAt"]
+    },
+    "HonorCertificate": {
+      "title": "HonorCertificate",
+      "description": "Certificado de Honraria emitido após a prova para cada aluno que estudou com o Prof. Dr. Aldo Maurício.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "studentEmail": { "type": "string", "format": "email", "maxLength": 160 },
+        "concursoTitle": { "type": "string", "minLength": 2, "maxLength": 180 },
+        "examDate": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "studyHours": { "type": "integer" },
+        "honorNote": { "type": "string", "minLength": 5, "maxLength": 500 },
+        "verificationCode": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "issuedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "studentName", "studentEmail", "concursoTitle", "examDate", "studyHours", "honorNote", "verificationCode", "issuedBy", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Perfis privados de alunos e dados de acesso."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Lista de administradores autorizados."
+    },
+    "/platformConfig/{configId}": {
+      "schema": { "$ref": "#/entities/PlatformConfig" },
+      "description": "Configurações globais de Pix e aula de sábado."
+    },
+    "/packages/{packageId}": {
+      "schema": { "$ref": "#/entities/StudyPackage" },
+      "description": "Pacotes de estudo e preços definidos pelo Prof. Aldo."
+    },
+    "/materials/{materialId}": {
+      "schema": { "$ref": "#/entities/StudyMaterial" },
+      "description": "Catálogo de materiais PDF/Word e apostilas."
+    },
+    "/materials/{materialId}/protected/{docId}": {
+      "schema": { "$ref": "#/entities/MaterialPayload" },
+      "description": "Conteúdo completo liberado apenas para alunos autorizados ou materiais gratuitos."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/PaymentOrder" },
+      "description": "Comprovantes Pix enviados pelos alunos para liberação."
+    },
+    "/entitlements/{entitlementId}": {
+      "schema": { "$ref": "#/entities/UserEntitlement" },
+      "description": "Chaves de liberação de acesso por aluno e material/pacote."
+    },
+    "/questions/{questionId}": {
+      "schema": { "$ref": "#/entities/QuestionItem" },
+      "description": "Questões comentadas de conhecimentos específicos vinculadas aos editais."
+    },
+    "/certificates/{certificateId}": {
+      "schema": { "$ref": "#/entities/HonorCertificate" },
+      "description": "Certificados de Honraria pós-prova emitidos para alunos."
+    }
+  }
+}

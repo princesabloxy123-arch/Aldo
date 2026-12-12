@@ -1,0 +1,67 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Fraunces", ui-serif, Georgia, serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+    background-color: #020617;
+    color: #ffffff;
+  }
+
+  h1, h2 {
+    text-wrap: balance;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes aldo-rtl-glide {
+  0% {
+    transform: translateX(0%);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.animate-aldo-rtl {
+  display: inline-flex;
+  width: max-content;
+  animation: aldo-rtl-glide 75s linear infinite;
+}
+
+@keyframes aldo-ltr-glide {
+  0% {
+    transform: translateX(-50%);
+  }
+  100% {
+    transform: translateX(0%);
+  }
+}
+
+.animate-aldo-ltr {
+  display: inline-flex;
+  width: max-content;
+  animation: aldo-ltr-glide 85s linear infinite;
+}
+
+.animate-aldo-rtl:hover,
+.animate-aldo-ltr:hover,
+.aldo-marquee-paused {
+  animation-play-state: paused !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-aldo-rtl,
+  .animate-aldo-ltr {
+    animation: none;
+  }
+}

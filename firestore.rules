@@ -1,0 +1,427 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEntitlementId(id) {
+      return id is string && id.size() > 0 && id.size() <= 260 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'pricianeoliveira85@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+        'uid', 'name', 'email', 'phone', 'targetState', 'targetConcurso',
+        'downloadPassword', 'role', 'saturdayAccess', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'uid', 'name', 'email', 'phone', 'targetState', 'targetConcurso',
+        'downloadPassword', 'role', 'saturdayAccess', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.uid) &&
+      data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
+      data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+      data.phone is string && data.phone.size() <= 32 &&
+      data.targetState is string && data.targetState.size() >= 2 && data.targetState.size() <= 4 &&
+      data.targetConcurso is string && data.targetConcurso.size() <= 160 &&
+      data.downloadPassword is string && data.downloadPassword.size() >= 4 && data.downloadPassword.size() <= 32 &&
+      data.role in ['student', 'admin'] &&
+      data.saturdayAccess is bool &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidAdminRecord(data) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt']) &&
+      data.keys().hasOnly(['uid', 'email', 'createdAt']) &&
+      isValidId(data.uid) &&
+      data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidPlatformConfig(data) {
+      return data.keys().hasAll([
+        'pixKey', 'pixReceiverName', 'pixBank', 'pixWhatsApp', 'pixEnabled',
+        'pixInstructions', 'saturdayMeetUrl', 'saturdaySchedule', 'saturdayTopic',
+        'saturdayLiveActive', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'pixKey', 'pixReceiverName', 'pixBank', 'pixWhatsApp', 'pixEnabled',
+        'pixInstructions', 'saturdayMeetUrl', 'saturdaySchedule', 'saturdayTopic',
+        'saturdayLiveActive', 'updatedAt'
+      ]) &&
+      data.pixKey is string && data.pixKey.size() <= 180 &&
+      data.pixReceiverName is string && data.pixReceiverName.size() <= 120 &&
+      data.pixBank is string && data.pixBank.size() <= 80 &&
+      data.pixWhatsApp is string && data.pixWhatsApp.size() <= 32 &&
+      data.pixEnabled is bool &&
+      data.pixInstructions is string && data.pixInstructions.size() <= 1000 &&
+      data.saturdayMeetUrl is string && data.saturdayMeetUrl.size() <= 300 &&
+      data.saturdaySchedule is string && data.saturdaySchedule.size() <= 120 &&
+      data.saturdayTopic is string && data.saturdayTopic.size() <= 200 &&
+      data.saturdayLiveActive is bool &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidStudyPackage(data) {
+      return data.keys().hasAll([
+        'id', 'title', 'subtitle', 'description', 'priceCents', 'stateFocus',
+        'targetConcursos', 'includedMaterialIds', 'includesSaturdayLive', 'active',
+        'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'title', 'subtitle', 'description', 'priceCents', 'stateFocus',
+        'targetConcursos', 'includedMaterialIds', 'includesSaturdayLive', 'active',
+        'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      data.title is string && data.title.size() >= 2 && data.title.size() <= 160 &&
+      data.subtitle is string && data.subtitle.size() <= 240 &&
+      data.description is string && data.description.size() <= 1500 &&
+      data.priceCents is int && data.priceCents >= 0 && data.priceCents <= 1000000 &&
+      data.stateFocus is string && data.stateFocus.size() <= 20 &&
+      data.targetConcursos is string && data.targetConcursos.size() <= 300 &&
+      data.includedMaterialIds is list && data.includedMaterialIds.size() <= 50 &&
+      (data.includedMaterialIds.size() == 0 || data.includedMaterialIds[0] is string) &&
+      data.includesSaturdayLive is bool &&
+      data.active is bool &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidStudyMaterial(data) {
+      return data.keys().hasAll([
+        'id', 'title', 'subject', 'targetConcurso', 'targetState', 'banca',
+        'summary', 'lawsIncluded', 'packageId', 'priceCents', 'isFree',
+        'fileType', 'active', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'title', 'subject', 'targetConcurso', 'targetState', 'banca',
+        'summary', 'lawsIncluded', 'packageId', 'priceCents', 'isFree',
+        'fileType', 'active', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      data.title is string && data.title.size() >= 2 && data.title.size() <= 180 &&
+      data.subject is string && data.subject.size() >= 2 && data.subject.size() <= 100 &&
+      data.targetConcurso is string && data.targetConcurso.size() >= 2 && data.targetConcurso.size() <= 180 &&
+      data.targetState is string && data.targetState.size() >= 2 && data.targetState.size() <= 20 &&
+      data.banca is string && data.banca.size() <= 80 &&
+      data.summary is string && data.summary.size() <= 1000 &&
+      data.lawsIncluded is string && data.lawsIncluded.size() <= 500 &&
+      data.packageId is string && data.packageId.size() <= 128 &&
+      data.priceCents is int && data.priceCents >= 0 && data.priceCents <= 1000000 &&
+      data.isFree is bool &&
+      data.fileType in ['pdf', 'word', 'both'] &&
+      data.active is bool &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidMaterialPayload(data) {
+      return data.keys().hasAll(['materialId', 'contentMarkdown', 'externalFileUrl', 'updatedAt']) &&
+      data.keys().hasOnly(['materialId', 'contentMarkdown', 'externalFileUrl', 'updatedAt']) &&
+      isValidId(data.materialId) &&
+      data.contentMarkdown is string && data.contentMarkdown.size() <= 120000 &&
+      data.externalFileUrl is string && data.externalFileUrl.size() <= 500 &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidPaymentOrder(data) {
+      return data.keys().hasAll([
+        'id', 'userId', 'userName', 'userEmail', 'userPhone', 'itemType',
+        'itemId', 'itemTitle', 'amountCents', 'receiptUrl', 'receiptNote',
+        'status', 'adminNote', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'userId', 'userName', 'userEmail', 'userPhone', 'itemType',
+        'itemId', 'itemTitle', 'amountCents', 'receiptUrl', 'receiptNote',
+        'status', 'adminNote', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      isValidId(data.userId) &&
+      data.userName is string && data.userName.size() >= 2 && data.userName.size() <= 120 &&
+      data.userEmail is string && data.userEmail.size() >= 3 && data.userEmail.size() <= 160 &&
+      data.userPhone is string && data.userPhone.size() <= 32 &&
+      data.itemType in ['package', 'material'] &&
+      isValidId(data.itemId) &&
+      data.itemTitle is string && data.itemTitle.size() >= 2 && data.itemTitle.size() <= 180 &&
+      data.amountCents is int && data.amountCents >= 0 && data.amountCents <= 1000000 &&
+      data.receiptUrl is string && data.receiptUrl.size() >= 1 && data.receiptUrl.size() <= 500 &&
+      data.receiptNote is string && data.receiptNote.size() <= 500 &&
+      data.status in ['pending', 'approved', 'rejected'] &&
+      data.adminNote is string && data.adminNote.size() <= 500 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidEntitlement(data) {
+      return data.keys().hasAll(['id', 'userId', 'itemType', 'itemId', 'orderId', 'grantedBy', 'createdAt']) &&
+      data.keys().hasOnly(['id', 'userId', 'itemType', 'itemId', 'orderId', 'grantedBy', 'createdAt']) &&
+      isValidEntitlementId(data.id) &&
+      isValidId(data.userId) &&
+      data.itemType in ['package', 'material'] &&
+      isValidId(data.itemId) &&
+      data.orderId is string && data.orderId.size() <= 128 &&
+      data.grantedBy is string && data.grantedBy.size() <= 128 &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidQuestion(data) {
+      return data.keys().hasAll([
+        'id', 'subject', 'topic', 'recommendedFor', 'banca', 'year',
+        'statement', 'options', 'correctIndex', 'commentary', 'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'subject', 'topic', 'recommendedFor', 'banca', 'year',
+        'statement', 'options', 'correctIndex', 'commentary', 'createdAt'
+      ]) &&
+      isValidId(data.id) &&
+      data.subject is string && data.subject.size() >= 2 && data.subject.size() <= 100 &&
+      data.topic is string && data.topic.size() >= 2 && data.topic.size() <= 160 &&
+      data.recommendedFor is string && data.recommendedFor.size() >= 2 && data.recommendedFor.size() <= 240 &&
+      data.banca is string && data.banca.size() >= 2 && data.banca.size() <= 60 &&
+      data.year is int && data.year >= 2000 && data.year <= 2035 &&
+      data.statement is string && data.statement.size() >= 10 && data.statement.size() <= 2000 &&
+      data.options is list && data.options.size() >= 2 && data.options.size() <= 5 &&
+      data.options[0] is string &&
+      data.correctIndex is int && data.correctIndex >= 0 && data.correctIndex <= 4 &&
+      data.commentary is string && data.commentary.size() >= 5 && data.commentary.size() <= 2000 &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidCertificate(data) {
+      return data.keys().hasAll([
+        'id', 'userId', 'studentName', 'studentEmail', 'concursoTitle',
+        'examDate', 'studyHours', 'honorNote', 'verificationCode', 'issuedBy', 'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'userId', 'studentName', 'studentEmail', 'concursoTitle',
+        'examDate', 'studyHours', 'honorNote', 'verificationCode', 'issuedBy', 'createdAt'
+      ]) &&
+      isValidId(data.id) &&
+      isValidId(data.userId) &&
+      data.studentName is string && data.studentName.size() >= 2 && data.studentName.size() <= 120 &&
+      data.studentEmail is string && data.studentEmail.size() >= 3 && data.studentEmail.size() <= 160 &&
+      data.concursoTitle is string && data.concursoTitle.size() >= 2 && data.concursoTitle.size() <= 180 &&
+      data.examDate is string && data.examDate.size() >= 2 && data.examDate.size() <= 40 &&
+      data.studyHours is int && data.studyHours >= 1 && data.studyHours <= 2000 &&
+      data.honorNote is string && data.honorNote.size() >= 5 && data.honorNote.size() <= 500 &&
+      data.verificationCode is string && data.verificationCode.size() >= 4 && data.verificationCode.size() <= 40 &&
+      data.issuedBy is string && data.issuedBy.size() >= 1 && data.issuedBy.size() <= 128 &&
+      data.createdAt is timestamp;
+    }
+
+    match /test/connection {
+      allow get: if true;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (incoming().role == 'student' && incoming().saturdayAccess == false)
+        );
+      allow update: if isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isOwner(userId) &&
+            incoming().role == existing().role &&
+            incoming().saturdayAccess == existing().saturdayAccess &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'phone', 'targetState', 'targetConcurso', 'downloadPassword', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isValidId(userId) &&
+        isAdmin() &&
+        isValidAdminRecord(incoming()) &&
+        incoming().createdAt == request.time;
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    match /platformConfig/{configId} {
+      allow get: if isValidId(configId);
+      allow list: if false;
+      allow create, update: if isValidId(configId) &&
+        isAdmin() &&
+        isValidPlatformConfig(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /packages/{packageId} {
+      allow get: if isValidId(packageId);
+      allow list: if resource.data.active == true || isAdmin();
+      allow create: if isValidId(packageId) &&
+        isAdmin() &&
+        isValidStudyPackage(incoming()) &&
+        incoming().id == packageId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(packageId) &&
+        isAdmin() &&
+        isValidStudyPackage(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(packageId) && isAdmin();
+    }
+
+    match /materials/{materialId} {
+      allow get: if isValidId(materialId);
+      allow list: if resource.data.active == true || isAdmin();
+      allow create: if isValidId(materialId) &&
+        isAdmin() &&
+        isValidStudyMaterial(incoming()) &&
+        incoming().id == materialId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(materialId) &&
+        isAdmin() &&
+        isValidStudyMaterial(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(materialId) && isAdmin();
+
+      match /protected/{docId} {
+        allow get: if isValidId(materialId) && isValidId(docId) && (
+          isAdmin() ||
+          get(/databases/$(database)/documents/materials/$(materialId)).data.isFree == true ||
+          (
+            isVerifiedUser() &&
+            exists(/databases/$(database)/documents/entitlements/$(request.auth.uid + '_' + materialId))
+          )
+        );
+        allow list: if false;
+        allow create, update: if isValidId(materialId) &&
+          isValidId(docId) &&
+          isAdmin() &&
+          isValidMaterialPayload(incoming()) &&
+          incoming().materialId == materialId &&
+          incoming().updatedAt == request.time;
+        allow delete: if isValidId(materialId) && isValidId(docId) && isAdmin();
+      }
+    }
+
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId) && (
+        isAdmin() ||
+        (isVerifiedUser() && existing().userId == request.auth.uid)
+      );
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(orderId) &&
+        isVerifiedUser() &&
+        isValidPaymentOrder(incoming()) &&
+        incoming().id == orderId &&
+        incoming().userId == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().adminNote == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(orderId) &&
+        isAdmin() &&
+        isValidPaymentOrder(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt']);
+      allow delete: if isValidId(orderId) && isAdmin();
+    }
+
+    match /entitlements/{entitlementId} {
+      allow get: if isValidEntitlementId(entitlementId) && (
+        isAdmin() ||
+        (isVerifiedUser() && existing().userId == request.auth.uid)
+      );
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.userId == request.auth.uid);
+      allow create: if isValidEntitlementId(entitlementId) &&
+        isAdmin() &&
+        isValidEntitlement(incoming()) &&
+        incoming().id == entitlementId &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidEntitlementId(entitlementId) && isAdmin();
+    }
+
+    match /questions/{questionId} {
+      allow get: if isValidId(questionId);
+      allow list: if resource.data.year >= 2000;
+      allow create, update: if isValidId(questionId) &&
+        isAdmin() &&
+        isValidQuestion(incoming()) &&
+        incoming().id == questionId;
+      allow delete: if isValidId(questionId) && isAdmin();
+    }
+
+    match /certificates/{certificateId} {
+      allow get: if isValidId(certificateId) && (
+        isAdmin() ||
+        (isVerifiedUser() && existing().userId == request.auth.uid)
+      );
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(certificateId) &&
+        isAdmin() &&
+        isValidCertificate(incoming()) &&
+        incoming().id == certificateId &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(certificateId) &&
+        isAdmin() &&
+        isValidCertificate(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(certificateId) && isAdmin();
+    }
+  }
+}

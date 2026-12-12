@@ -1,0 +1,6 @@
+{
+  "name": "Prof. Aldo Maurício | Plataforma de Concursos",
+  "description": "Plataforma do Professor Aldo Maurício para concurseiros do Amapá, Macapá e todo o Brasil: editais do PCI Concursos, comparador de conteúdos, apostilas em PDF/Word com IA, liberação via Pix e aulas ao vivo aos sábados.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
