@@ -9,6 +9,8 @@ interface ConcursosFloatingTickerProps {
   materials: StudyMaterial[];
   onOpenConcursosTab: () => void;
   onOpenBuyPdfsTab: (material?: StudyMaterial) => void;
+  onSelectConcurso?: (item: ConcursoItem) => void;
+  onSelectMaterial?: (material: StudyMaterial) => void;
   onAskAldo: (item: ConcursoItem) => void;
 }
 
@@ -17,6 +19,8 @@ export const ConcursosFloatingTicker: React.FC<ConcursosFloatingTickerProps> = (
   materials,
   onOpenConcursosTab,
   onOpenBuyPdfsTab,
+  onSelectConcurso,
+  onSelectMaterial,
   onAskAldo,
 }) => {
   const [index, setIndex] = useState(0);
@@ -56,8 +60,8 @@ export const ConcursosFloatingTicker: React.FC<ConcursosFloatingTickerProps> = (
   const activeMaterials = materials.filter((m) => m.active);
   const matchedPdfs = activeMaterials
     .filter((m) => {
-      const uf = current.state.toUpperCase();
-      const target = `${m.targetState} ${m.targetConcurso} ${m.title}`.toUpperCase();
+      const uf = (current?.state || 'AP').toUpperCase();
+      const target = `${m.targetState || ''} ${m.targetConcurso || ''} ${m.title || ''}`.toUpperCase();
       return (
         target.includes(uf) ||
         target.includes('NACIONAL') ||
@@ -103,7 +107,10 @@ export const ConcursosFloatingTicker: React.FC<ConcursosFloatingTickerProps> = (
                 <button
                   key={`${dup}_${item.id}`}
                   type="button"
-                  onClick={() => setIndex(idx)}
+                  onClick={() => {
+                    setIndex(idx);
+                    onSelectConcurso?.(item);
+                  }}
                   className="inline-flex items-center gap-1 text-white hover:text-emerald-300 cursor-pointer"
                 >
                   <StateFlagBadge state={item.state} title={item.title} compact />
@@ -117,16 +124,22 @@ export const ConcursosFloatingTicker: React.FC<ConcursosFloatingTickerProps> = (
       </div>
 
       <div key={current.id} className="mt-1.5 space-y-1 transition-opacity duration-300">
-        <div className="flex items-center justify-between gap-1 text-[10px] font-semibold">
-          <StateFlagBadge state={current.state} title={current.title} showFullName />
-          <span className="inline-flex items-center gap-1 text-emerald-300 tabular-nums shrink-0">
-            <Calendar className="w-2.5 h-2.5" />
-            {current.deadline}
-          </span>
-        </div>
-        <p className="text-[11px] font-bold text-white leading-tight line-clamp-1">
-          {current.title}
-        </p>
+        <button
+          type="button"
+          onClick={() => (onSelectConcurso ? onSelectConcurso(current) : onOpenConcursosTab())}
+          className="w-full text-left space-y-1 rounded-md hover:bg-slate-800/70 p-0.5 transition-colors cursor-pointer"
+        >
+          <div className="flex items-center justify-between gap-1 text-[10px] font-semibold">
+            <StateFlagBadge state={current.state} title={current.title} showFullName />
+            <span className="inline-flex items-center gap-1 text-emerald-300 tabular-nums shrink-0">
+              <Calendar className="w-2.5 h-2.5" />
+              {current.deadline}
+            </span>
+          </div>
+          <p className="text-[11px] font-bold text-white leading-tight line-clamp-1">
+            {current.title}
+          </p>
+        </button>
 
         {/* PDFs for this contest & price of each */}
         {pdfsToShow.length > 0 && (
@@ -135,7 +148,7 @@ export const ConcursosFloatingTicker: React.FC<ConcursosFloatingTickerProps> = (
               <button
                 key={pdf.id}
                 type="button"
-                onClick={() => onOpenBuyPdfsTab(pdf)}
+                onClick={() => (onSelectMaterial ? onSelectMaterial(pdf) : onOpenBuyPdfsTab(pdf))}
                 className="w-full flex items-center justify-between gap-1 text-left px-1.5 py-0.5 rounded bg-slate-900 hover:bg-emerald-950/70 border border-slate-800 hover:border-emerald-700 transition-colors"
               >
                 <span className="text-[10px] font-medium text-white truncate">
@@ -169,8 +182,8 @@ export const ConcursosFloatingTicker: React.FC<ConcursosFloatingTickerProps> = (
           </button>
           <button
             type="button"
-            onClick={onOpenConcursosTab}
-            aria-label="Ver edital"
+            onClick={() => (onSelectConcurso ? onSelectConcurso(current) : onOpenConcursosTab())}
+            aria-label="Ver anúncio do concurso"
             className="p-0.5 text-emerald-300 hover:text-emerald-200"
           >
             <ChevronRight className="w-3.5 h-3.5" />

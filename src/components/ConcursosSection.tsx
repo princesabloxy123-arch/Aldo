@@ -28,6 +28,7 @@ interface ConcursosSectionProps {
   onToggleCompare: (item: ConcursoItem) => void;
   onAskAldoAboutConcurso: (item: ConcursoItem) => void;
   onOpenBuyPdfs: () => void;
+  onOpenAnnouncement?: (item: ConcursoItem) => void;
 }
 
 export const ConcursosSection: React.FC<ConcursosSectionProps> = ({
@@ -46,6 +47,7 @@ export const ConcursosSection: React.FC<ConcursosSectionProps> = ({
   onToggleCompare,
   onAskAldoAboutConcurso,
   onOpenBuyPdfs,
+  onOpenAnnouncement,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [analyzingId, setAnalyzingId] = useState<string | null>(null);
@@ -136,7 +138,7 @@ export const ConcursosSection: React.FC<ConcursosSectionProps> = ({
                     <button
                       key={`${dup}-${c.id}`}
                       type="button"
-                      onClick={() => void handleAnalyze(c)}
+                      onClick={() => (onOpenAnnouncement ? onOpenAnnouncement(c) : void handleAnalyze(c))}
                       className="inline-flex items-center gap-2.5 text-sm sm:text-base text-white hover:text-emerald-200 transition-colors"
                     >
                       <span className="font-semibold text-emerald-400">{c.state}</span>
@@ -388,7 +390,17 @@ export const ConcursosSection: React.FC<ConcursosSectionProps> = ({
                     </div>
 
                     <h3 className="mt-2 text-base font-semibold text-white leading-snug">
-                      {item.title}
+                      {onOpenAnnouncement ? (
+                        <button
+                          type="button"
+                          onClick={() => onOpenAnnouncement(item)}
+                          className="text-left hover:text-emerald-300 transition-colors cursor-pointer"
+                        >
+                          {item.title}
+                        </button>
+                      ) : (
+                        item.title
+                      )}
                     </h3>
 
                     <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-300 tabular-nums">
@@ -408,14 +420,14 @@ export const ConcursosSection: React.FC<ConcursosSectionProps> = ({
                         <Scale className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
                         <span>
                           <strong className="text-white">Principais Leis:</strong>{' '}
-                          {item.mainLaws.join(' · ')}
+                          {(item.mainLaws || []).join(' · ')}
                         </span>
                       </div>
                       <div className="flex items-start gap-2 text-xs text-slate-200">
                         <BookOpen className="w-3.5 h-3.5 text-slate-300 shrink-0 mt-0.5" />
                         <span>
                           <strong className="text-white">Conteúdos Previstos:</strong>{' '}
-                          {item.subjectsPreview.join(', ')}
+                          {(item.subjectsPreview || []).join(', ')}
                         </span>
                       </div>
                     </div>
@@ -445,6 +457,16 @@ export const ConcursosSection: React.FC<ConcursosSectionProps> = ({
                         {isSelectedForCompare && <Check className="w-3 h-3" />}
                         {isSelectedForCompare ? 'Comparando' : 'Comparar'}
                       </button>
+
+                      {onOpenAnnouncement && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenAnnouncement(item)}
+                          className="px-2.5 py-1.5 text-xs font-semibold text-slate-950 bg-emerald-400 hover:bg-emerald-300 rounded-lg transition-colors whitespace-nowrap"
+                        >
+                          Ver Anúncio
+                        </button>
+                      )}
 
                       <button
                         type="button"

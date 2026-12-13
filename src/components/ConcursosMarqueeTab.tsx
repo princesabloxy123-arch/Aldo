@@ -23,6 +23,7 @@ interface ConcursosMarqueeTabProps {
   onClearPciSearch: () => void;
   onOpenConcursosTab: () => void;
   onOpenBuyPdfsTab: () => void;
+  onOpenAnnouncement?: (item: ConcursoItem) => void;
   onAskAldo: (item: ConcursoItem) => void;
 }
 
@@ -37,6 +38,7 @@ export const ConcursosMarqueeTab: React.FC<ConcursosMarqueeTabProps> = ({
   onClearPciSearch,
   onOpenConcursosTab,
   onOpenBuyPdfsTab,
+  onOpenAnnouncement,
   onAskAldo,
 }) => {
   const [paused, setPaused] = useState(false);
@@ -218,7 +220,10 @@ export const ConcursosMarqueeTab: React.FC<ConcursosMarqueeTabProps> = ({
                         <button
                           key={`${dup}-${c.id}`}
                           type="button"
-                          onClick={() => setFocused(c)}
+                          onClick={() => {
+                            setFocused(c);
+                            onOpenAnnouncement?.(c);
+                          }}
                           className={`w-[320px] sm:w-[360px] shrink-0 text-left rounded-xl p-4 border transition-colors flex flex-col justify-between ${
                             isSelected
                               ? 'bg-slate-800 border-emerald-400'
@@ -269,7 +274,10 @@ export const ConcursosMarqueeTab: React.FC<ConcursosMarqueeTabProps> = ({
                       <button
                         key={`law-${dup}-${c.id}`}
                         type="button"
-                        onClick={() => setFocused(c)}
+                        onClick={() => {
+                          setFocused(c);
+                          onOpenAnnouncement?.(c);
+                        }}
                         className="inline-flex items-center gap-2.5 text-sm sm:text-base text-white hover:text-emerald-200"
                       >
                         <Scale className="w-4 h-4 text-emerald-400 shrink-0" />
@@ -323,6 +331,15 @@ export const ConcursosMarqueeTab: React.FC<ConcursosMarqueeTabProps> = ({
                 <Bot className="w-4 h-4 text-amber-400" />
                 Fala com Aldo
               </button>
+              {onOpenAnnouncement && (
+                <button
+                  type="button"
+                  onClick={() => onOpenAnnouncement(activeItem)}
+                  className="px-3.5 py-2.5 text-xs font-semibold text-slate-950 bg-emerald-400 hover:bg-emerald-300 rounded-xl whitespace-nowrap"
+                >
+                  Abrir Anúncio do Concurso
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onOpenConcursosTab}

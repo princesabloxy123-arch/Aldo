@@ -18,18 +18,27 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-          <div className="max-w-lg w-full bg-white border border-slate-200 rounded-xl p-6 shadow-sm">
-            <h2 className="text-lg font-semibold text-slate-900">
+        <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center p-6">
+          <div className="max-w-lg w-full bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl">
+            <h2 className="text-lg font-semibold text-white">
               Algo precisou de atenção
             </h2>
-            <p className="mt-2 text-sm text-slate-600 break-words">
+            <p className="mt-2 text-sm text-slate-300 break-words">
               {this.state.message}
             </p>
             <button
               type="button"
-              onClick={() => window.location.reload()}
-              className="mt-4 px-4 py-2 text-sm font-medium bg-slate-900 text-white rounded-lg hover:bg-slate-800 transition-colors"
+              onClick={() => {
+                if ('serviceWorker' in navigator) {
+                  void navigator.serviceWorker
+                    .getRegistrations()
+                    .then((regs) => Promise.all(regs.map((r) => r.unregister())))
+                    .finally(() => window.location.reload());
+                } else {
+                  window.location.reload();
+                }
+              }}
+              className="mt-4 px-4 py-2 text-sm font-semibold bg-amber-400 text-slate-950 rounded-lg hover:bg-amber-300 transition-colors"
             >
               Recarregar plataforma
             </button>

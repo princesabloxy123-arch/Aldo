@@ -20,6 +20,7 @@ import {
   Bot,
   HelpCircle,
   MapPin,
+  Megaphone,
   Phone,
   Radio,
   ShieldCheck,
@@ -50,7 +51,10 @@ import { FalaComAldoBot } from './components/FalaComAldoBot';
 import { ConcursosFloatingTicker } from './components/ConcursosFloatingTicker';
 import { HeroPhotoTickerTab } from './components/HeroPhotoTickerTab';
 import { HeroPhotoLeftOverlay } from './components/HeroPhotoLeftOverlay';
-import { extractStateUf } from './components/StateFlagBadge';
+import {
+  ClickedAnnouncementTab,
+  type AnnouncementTarget,
+} from './components/ClickedAnnouncementTab';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallBanner';
 import { AuthStudentModal } from './components/AuthStudentModal';
 import { AdminAuthModal } from './components/AdminAuthModal';
@@ -67,7 +71,14 @@ import type {
   UserProfile,
 } from './types';
 
-type PlatformTab = 'concursos' | 'rolagem' | 'comparador' | 'materiais' | 'questoes' | 'sabado';
+type PlatformTab =
+  | 'concursos'
+  | 'rolagem'
+  | 'comparador'
+  | 'materiais'
+  | 'questoes'
+  | 'sabado'
+  | 'anuncio';
 
 const PLATFORM_TABS: Array<{ id: PlatformTab; label: string }> = [
   { id: 'concursos', label: 'Concursos PCI' },
@@ -80,6 +91,8 @@ const PLATFORM_TABS: Array<{ id: PlatformTab; label: string }> = [
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<PlatformTab>('concursos');
+  const [selectedAnnouncement, setSelectedAnnouncement] =
+    useState<AnnouncementTarget | null>(null);
 
   // Auth & User State
   const [authReady, setAuthReady] = useState(false);
@@ -471,10 +484,22 @@ export default function App() {
     setBotOpen(true);
   }
 
+  function openAnnouncementTab(target: AnnouncementTarget) {
+    setSelectedAnnouncement(target);
+    setActiveTab('anuncio');
+    setTimeout(() => {
+      document.getElementById('secao-ativa')?.scrollIntoView({ behavior: 'smooth' });
+    }, 80);
+  }
+
   useEffect(() => {
     if (!authReady || !isAdmin) return;
     void getDocs(query(collection(db, 'users'), limit(1))).catch(() => {});
   }, [authReady, isAdmin]);
+
+  const visibleTabs: Array<{ id: PlatformTab; label: string }> = selectedAnnouncement
+    ? [...PLATFORM_TABS, { id: 'anuncio', label: 'Anúncio Selecionado' }]
+    : PLATFORM_TABS;
 
   const tabIcon = (tabId: PlatformTab) => {
     switch (tabId) {
@@ -490,6 +515,8 @@ export default function App() {
         return <HelpCircle className="w-3.5 h-3.5" />;
       case 'sabado':
         return <Video className="w-3.5 h-3.5" />;
+      case 'anuncio':
+        return <Megaphone className="w-3.5 h-3.5" />;
     }
   };
 
@@ -559,7 +586,7 @@ export default function App() {
           </a>
 
           <nav className="hidden md:flex items-center gap-4 lg:gap-6 text-sm font-medium text-slate-300">
-            {PLATFORM_TABS.map((t) => (
+            {visibleTabs.map((t) => (
               <button
                 key={t.id}
                 type="button"
@@ -604,11 +631,22 @@ export default function App() {
             <HeroPhotoTickerTab
               concursos={heroTickerConcursos}
               materials={materials}
-              onOpenConcursosTab={() => setActiveTab('concursos')}
+              onOpenConcursosTab={() => {
+                setActiveTab('concursos');
+                setTimeout(() => {
+                  document.getElementById('secao-ativa')?.scrollIntoView({ behavior: 'smooth' });
+                }, 80);
+              }}
               onOpenBuyPdfsTab={(mat) => {
                 if (mat) setQuickCheckoutMaterial(mat);
                 setActiveTab('materiais');
+                setTimeout(() => {
+                  document.getElementById('secao-ativa')?.scrollIntoView({ behavior: 'smooth' });
+                }, 80);
               }}
+              onSelectConcurso={(item) => openAnnouncementTab({ kind: 'concurso', item })}
+              onSelectMaterial={(item) => openAnnouncementTab({ kind: 'material', item })}
+              onAskAldo={handleAskAldoAboutConcurso}
               searchLoading={concursosLoading}
               onSearchPci={(q) => {
                 setActiveTab('concursos');
@@ -632,22 +670,7 @@ export default function App() {
               <HeroPhotoLeftOverlay
                 amapaConcursos={amapaConcursos}
                 openConcursos={floatingTickerConcursos}
-                onSelectConcurso={(item) => {
-                  const uf = extractStateUf(item.state, item.title);
-                  if (uf === 'AP') {
-                    if (selectedUf === 'MACAPA' && pciSearchQuery) {
-                      void loadConcursos('MACAPA');
-                    } else {
-                      setSelectedUf('MACAPA');
-                    }
-                  } else if (uf !== 'BR') {
-                    setSelectedUf(uf);
-                  }
-                  setActiveTab('concursos');
-                  setTimeout(() => {
-                    document.getElementById('secao-ativa')?.scrollIntoView({ behavior: 'smooth' });
-                  }, 80);
-                }}
+                onSelectConcurso={(item) => openAnnouncementTab({ kind: 'concurso', item })}
                 onOpenAllAmapa={() => {
                   if (selectedUf === 'MACAPA' && pciSearchQuery) {
                     void loadConcursos('MACAPA');
@@ -758,7 +781,7 @@ export default function App() {
               className="bg-slate-900 border border-slate-800 rounded-2xl p-3 flex flex-wrap items-center justify-between gap-3"
             >
               <div className="flex flex-wrap items-center gap-2">
-                {PLATFORM_TABS.map((t) => {
+                {visibleTabs.map((t) => {
                   const isActive = activeTab === t.id;
                   const countHint =
                     t.id === 'comparador' && compareList.length > 0
@@ -773,7 +796,9 @@ export default function App() {
                       onClick={() => setActiveTab(t.id)}
                       className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-medium rounded-xl transition-colors whitespace-nowrap shrink-0 ${
                         isActive
-                          ? 'bg-amber-400 text-slate-950 font-semibold shadow-sm'
+                          ? t.id === 'anuncio'
+                            ? 'bg-emerald-400 text-slate-950 font-semibold shadow-sm'
+                            : 'bg-amber-400 text-slate-950 font-semibold shadow-sm'
                           : 'bg-slate-950 text-white border border-slate-800 hover:bg-slate-800'
                       }`}
                     >
@@ -892,6 +917,29 @@ export default function App() {
 
         {/* Active Tab Viewport */}
         <div id="secao-ativa">
+          {activeTab === 'anuncio' && selectedAnnouncement && (
+            <ClickedAnnouncementTab
+              target={selectedAnnouncement}
+              materials={materials}
+              packages={packages}
+              concursos={floatingTickerConcursos}
+              whatsappNumber={platformConfig.pixWhatsApp || '96981419718'}
+              compareList={compareList}
+              onSelectTarget={(next) => openAnnouncementTab(next)}
+              onBuyMaterial={(mat) => {
+                setQuickCheckoutMaterial(mat);
+                setActiveTab('materiais');
+              }}
+              onOpenPackagesTab={() => setActiveTab('materiais')}
+              onOpenConcursosTab={() => setActiveTab('concursos')}
+              onToggleCompare={handleToggleCompare}
+              onAskAldo={(prompt) => {
+                setBotInitialPrompt(prompt);
+                setBotOpen(true);
+              }}
+            />
+          )}
+
           {activeTab === 'concursos' && (
             <ConcursosSection
               selectedUf={selectedUf}
@@ -913,6 +961,7 @@ export default function App() {
               onToggleCompare={handleToggleCompare}
               onAskAldoAboutConcurso={handleAskAldoAboutConcurso}
               onOpenBuyPdfs={() => setActiveTab('materiais')}
+              onOpenAnnouncement={(item) => openAnnouncementTab({ kind: 'concurso', item })}
             />
           )}
 
@@ -932,6 +981,7 @@ export default function App() {
               onClearPciSearch={() => void loadConcursos(selectedUf)}
               onOpenConcursosTab={() => setActiveTab('concursos')}
               onOpenBuyPdfsTab={() => setActiveTab('materiais')}
+              onOpenAnnouncement={(item) => openAnnouncementTab({ kind: 'concurso', item })}
               onAskAldo={handleAskAldoAboutConcurso}
             />
           )}
@@ -960,6 +1010,8 @@ export default function App() {
               onRequireAuth={() => setAuthModalOpen(true)}
               quickCheckoutMaterial={quickCheckoutMaterial}
               onClearQuickCheckout={() => setQuickCheckoutMaterial(null)}
+              onOpenPackageAnnouncement={(item) => openAnnouncementTab({ kind: 'package', item })}
+              onOpenMaterialAnnouncement={(item) => openAnnouncementTab({ kind: 'material', item })}
             />
           )}
 
@@ -1027,6 +1079,8 @@ export default function App() {
           if (mat) setQuickCheckoutMaterial(mat);
           setActiveTab('materiais');
         }}
+        onSelectConcurso={(item) => openAnnouncementTab({ kind: 'concurso', item })}
+        onSelectMaterial={(item) => openAnnouncementTab({ kind: 'material', item })}
         onAskAldo={handleAskAldoAboutConcurso}
       />
 

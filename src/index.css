@@ -35,7 +35,7 @@
 .animate-aldo-rtl {
   display: inline-flex;
   width: max-content;
-  animation: aldo-rtl-glide 75s linear infinite;
+  animation: aldo-rtl-glide 95s linear infinite;
 }
 
 @keyframes aldo-ltr-glide {
@@ -50,18 +50,35 @@
 .animate-aldo-ltr {
   display: inline-flex;
   width: max-content;
-  animation: aldo-ltr-glide 85s linear infinite;
+  animation: aldo-ltr-glide 105s linear infinite;
+}
+
+@keyframes aldo-vertical-glide {
+  0% {
+    transform: translateY(0%);
+  }
+  100% {
+    transform: translateY(-50%);
+  }
+}
+
+.animate-aldo-vertical-slow {
+  display: flex;
+  flex-direction: column;
+  animation: aldo-vertical-glide 48s linear infinite;
 }
 
 .animate-aldo-rtl:hover,
 .animate-aldo-ltr:hover,
+.animate-aldo-vertical-slow:hover,
 .aldo-marquee-paused {
   animation-play-state: paused !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .animate-aldo-rtl,
-  .animate-aldo-ltr {
+  .animate-aldo-ltr,
+  .animate-aldo-vertical-slow {
     animation: none;
   }
 }

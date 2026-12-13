@@ -36,6 +36,8 @@ interface CatalogAndPixSectionProps {
   onRequireAuth: () => void;
   quickCheckoutMaterial?: StudyMaterial | null;
   onClearQuickCheckout?: () => void;
+  onOpenPackageAnnouncement?: (pkg: StudyPackage) => void;
+  onOpenMaterialAnnouncement?: (mat: StudyMaterial) => void;
 }
 
 export const CatalogAndPixSection: React.FC<CatalogAndPixSectionProps> = ({
@@ -49,6 +51,8 @@ export const CatalogAndPixSection: React.FC<CatalogAndPixSectionProps> = ({
   onRequireAuth,
   quickCheckoutMaterial,
   onClearQuickCheckout,
+  onOpenPackageAnnouncement,
+  onOpenMaterialAnnouncement,
 }) => {
   const [stateFilter, setStateFilter] = useState<'Todos' | 'AP' | 'Nacional'>('Todos');
   const [checkoutItem, setCheckoutItem] = useState<{
@@ -342,7 +346,17 @@ export const CatalogAndPixSection: React.FC<CatalogAndPixSectionProps> = ({
                       </div>
 
                       <h3 className="mt-2 text-lg font-semibold text-white">
-                        {pkg.title}
+                        {onOpenPackageAnnouncement ? (
+                          <button
+                            type="button"
+                            onClick={() => onOpenPackageAnnouncement(pkg)}
+                            className="text-left hover:text-amber-300 transition-colors cursor-pointer"
+                          >
+                            {pkg.title}
+                          </button>
+                        ) : (
+                          pkg.title
+                        )}
                       </h3>
                       <p className="mt-1 text-xs font-medium text-slate-300">
                         {pkg.subtitle}
@@ -451,7 +465,17 @@ export const CatalogAndPixSection: React.FC<CatalogAndPixSectionProps> = ({
                     </div>
 
                     <h4 className="mt-2 text-base font-semibold text-white">
-                      {mat.title}
+                      {onOpenMaterialAnnouncement ? (
+                        <button
+                          type="button"
+                          onClick={() => onOpenMaterialAnnouncement(mat)}
+                          className="text-left hover:text-amber-300 transition-colors cursor-pointer"
+                        >
+                          {mat.title}
+                        </button>
+                      ) : (
+                        mat.title
+                      )}
                     </h4>
 
                     <p className="mt-1.5 text-xs font-medium text-amber-300">
