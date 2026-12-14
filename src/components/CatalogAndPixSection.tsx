@@ -75,18 +75,27 @@ export const CatalogAndPixSection: React.FC<CatalogAndPixSectionProps> = ({
   const [pinInput, setPinInput] = useState('');
   const [pinError, setPinError] = useState<string | null>(null);
   const [downloading, setDownloading] = useState(false);
+  const [unlockedExternalUrl, setUnlockedExternalUrl] = useState<string | null>(null);
 
   function hasAccessToMaterial(mat: StudyMaterial): boolean {
     if (mat.isFree || isAdmin) return true;
     if (!userProfile) return false;
     const direct = entitlements.some((e) => e.itemId === mat.id);
     if (direct) return true;
+    if (mat.packageId && entitlements.some((e) => e.itemId === mat.packageId)) {
+      return true;
+    }
     const viaPkg = packages.some(
       (pkg) =>
-        pkg.includedMaterialIds.includes(mat.id) &&
+        (pkg.includedMaterialIds || []).includes(mat.id) &&
         entitlements.some((e) => e.itemId === pkg.id)
     );
     return viaPkg;
+  }
+
+  function getPackageMaterials(pkg: StudyPackage): StudyMaterial[] {
+    const idSet = new Set(pkg.includedMaterialIds || []);
+    return materials.filter((m) => m.active && (idSet.has(m.id) || m.packageId === pkg.id));
   }
 
   function hasPendingOrder(itemId: string): boolean {
@@ -126,6 +135,7 @@ export const CatalogAndPixSection: React.FC<CatalogAndPixSectionProps> = ({
     }
     setPinInput('');
     setPinError(null);
+    setUnlockedExternalUrl(null);
     setDownloadTarget({ material: mat, format });
   }
 
@@ -166,7 +176,8 @@ export const CatalogAndPixSection: React.FC<CatalogAndPixSectionProps> = ({
         setPinError('Faça login para baixar.');
         return;
       }
-      if (pinInput.trim().toUpperCase() !== userProfile.downloadPassword.trim().toUpperCase()) {
+      const expectedPin = (userProfile.downloadPassword || '').trim().toUpperCase();
+      if (!expectedPin || pinInput.trim().toUpperCase() !== expectedPin) {
         setPinError('Senha de download incorreta. Confira sua senha na Área do Aluno.');
         return;
       }
@@ -174,17 +185,24 @@ export const CatalogAndPixSection: React.FC<CatalogAndPixSectionProps> = ({
 
     setDownloading(true);
     setPinError(null);
+    setUnlockedExternalUrl(null);
     try {
       let markdown = '';
+      let externalUrl = '';
+      const seedFallback = SEED_MATERIALS.find((s) => s.id === mat.id);
+      const userAuthorized = hasAccessToMaterial(mat);
+
       try {
         const snap = await getDoc(doc(db, 'materials', mat.id, 'protected', 'payload'));
         if (snap.exists()) {
           const payload = snap.data() as MaterialPayload;
           markdown = payload.contentMarkdown || '';
+          externalUrl = (payload.externalFileUrl || '').trim();
+        } else if (seedFallback && userAuthorized) {
+          markdown = seedFallback.contentMarkdown;
         }
       } catch (err) {
-        const seedFallback = SEED_MATERIALS.find((s) => s.id === mat.id);
-        if (seedFallback && (mat.isFree || isAdmin)) {
+        if (seedFallback && userAuthorized) {
           markdown = seedFallback.contentMarkdown;
         } else {
           handleFirestoreError(err, OperationType.GET, `materials/${mat.id}/protected/payload`);
@@ -192,10 +210,9 @@ export const CatalogAndPixSection: React.FC<CatalogAndPixSectionProps> = ({
       }
 
       if (!markdown) {
-        const seedFallback = SEED_MATERIALS.find((s) => s.id === mat.id);
         markdown =
           seedFallback?.contentMarkdown ||
-          `# ${mat.title}\n\n## Concurso Indicado\n${mat.targetConcurso} (${mat.targetState})\n\n## Leis Abordadas\n${mat.lawsIncluded}\n\n${mat.summary}`;
+          `# ${mat.title}\n\n## Concurso Indicado\n${mat.targetConcurso} (${mat.targetState})\n\n## Leis Abordadas\n${mat.lawsIncluded}\n\n${mat.summary}${externalUrl ? `\n\n## Link do Arquivo Anexo\n${externalUrl}` : ''}`;
       }
 
       if (downloadTarget.format === 'pdf') {
@@ -203,9 +220,21 @@ export const CatalogAndPixSection: React.FC<CatalogAndPixSectionProps> = ({
       } else {
         downloadAsWord(mat.title, markdown, userProfile?.name);
       }
-      setDownloadTarget(null);
+
+      if (externalUrl) {
+        setUnlockedExternalUrl(externalUrl);
+      } else {
+        setDownloadTarget(null);
+      }
     } catch (err) {
-      setPinError((err as Error).message);
+      const msg = (err as Error).message || '';
+      if (msg.trim().startsWith('{')) {
+        setPinError(
+          'Permissão pendente no banco de dados para este material. Peça ao Prof. Aldo para confirmar sua liberação ou verifique seu login Google.'
+        );
+      } else {
+        setPinError(msg || 'Não foi possível gerar o download. Tente novamente.');
+      }
     } finally {
       setDownloading(false);
     }
@@ -329,6 +358,7 @@ export const CatalogAndPixSection: React.FC<CatalogAndPixSectionProps> = ({
                 const unlocked =
                   isAdmin || entitlements.some((e) => e.itemId === pkg.id);
                 const pending = hasPendingOrder(pkg.id);
+                const pkgMaterials = getPackageMaterials(pkg);
 
                 return (
                   <div
@@ -378,14 +408,54 @@ export const CatalogAndPixSection: React.FC<CatalogAndPixSectionProps> = ({
                       </p>
 
                       <p className="mt-2 text-xs text-slate-400 tabular-nums">
-                        {pkg.includedMaterialIds.length} apostilas incluídas (PDF + Word)
+                        {pkgMaterials.length} apostilas incluídas (PDF + Word)
                       </p>
                     </div>
 
-                    <div className="mt-6 pt-4 border-t border-slate-800">
+                    <div className="mt-6 pt-4 border-t border-slate-800 space-y-2.5">
                       {unlocked ? (
-                        <div className="w-full py-2.5 px-4 text-center text-xs font-semibold text-emerald-200 bg-emerald-950/70 border border-emerald-700 rounded-lg">
-                          Acesso Liberado · Baixe os PDFs abaixo
+                        <div className="space-y-2">
+                          <div className="w-full py-2 px-3 text-center text-xs font-semibold text-emerald-200 bg-emerald-950/70 border border-emerald-700 rounded-lg">
+                            Pacote Liberado · Baixe suas apostilas aqui:
+                          </div>
+                          {pkgMaterials.length > 0 ? (
+                            <div className="space-y-1.5 max-h-44 overflow-y-auto pr-1">
+                              {pkgMaterials.map((mat) => (
+                                <div
+                                  key={mat.id}
+                                  className="p-2 bg-slate-950 border border-slate-800 rounded-lg flex items-center justify-between gap-2"
+                                >
+                                  <span className="text-[11px] font-medium text-slate-200 truncate">
+                                    {mat.title}
+                                  </span>
+                                  <div className="flex items-center gap-1 shrink-0">
+                                    {(mat.fileType === 'pdf' || mat.fileType === 'both') && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDownloadClick(mat, 'pdf')}
+                                        className="px-2 py-1 text-[10px] font-bold bg-white text-slate-950 hover:bg-slate-200 rounded"
+                                      >
+                                        PDF
+                                      </button>
+                                    )}
+                                    {(mat.fileType === 'word' || mat.fileType === 'both') && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDownloadClick(mat, 'word')}
+                                        className="px-2 py-1 text-[10px] font-semibold bg-slate-800 text-white border border-slate-700 hover:bg-slate-700 rounded"
+                                      >
+                                        Word
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          ) : (
+                            <p className="text-[11px] text-slate-400 text-center">
+                              Baixe os materiais individuais liberados abaixo.
+                            </p>
+                          )}
                         </div>
                       ) : pending ? (
                         <div className="w-full py-2.5 px-4 text-center text-xs font-medium text-amber-200 bg-amber-950/60 border border-amber-700 rounded-lg">
@@ -751,13 +821,30 @@ export const CatalogAndPixSection: React.FC<CatalogAndPixSectionProps> = ({
 
               {pinError && <p className="text-xs text-red-400">{pinError}</p>}
 
+              {unlockedExternalUrl && (
+                <div className="p-3 bg-emerald-950/60 border border-emerald-700 rounded-xl space-y-2">
+                  <p className="text-xs font-semibold text-emerald-200">
+                    Arquivo anexado pelo Prof. Aldo liberado para você:
+                  </p>
+                  <a
+                    href={unlockedExternalUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-emerald-400 hover:bg-emerald-300 text-slate-950 rounded-lg"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Abrir Link Externo do Material
+                  </a>
+                </div>
+              )}
+
               <div className="flex items-center justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setDownloadTarget(null)}
                   className="px-4 py-2 text-xs font-medium text-slate-200 bg-slate-800 rounded-lg"
                 >
-                  Cancelar
+                  {unlockedExternalUrl ? 'Fechar' : 'Cancelar'}
                 </button>
                 <button
                   type="submit"

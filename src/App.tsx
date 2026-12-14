@@ -103,7 +103,13 @@ export default function App() {
   // Modals & Bot
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [adminAuthModalOpen, setAdminAuthModalOpen] = useState(false);
-  const [adminToken, setAdminToken] = useState<string | null>(null);
+  const [adminToken, setAdminToken] = useState<string | null>(() => {
+    try {
+      return sessionStorage.getItem('aldo_admin_token');
+    } catch {
+      return null;
+    }
+  });
   const [adminModalOpen, setAdminModalOpen] = useState(false);
   const [adminInitialTab, setAdminInitialTab] = useState<AdminTab>('ai');
   const [botOpen, setBotOpen] = useState(false);
@@ -198,6 +204,29 @@ export default function App() {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!adminToken) return;
+    let active = true;
+    fetch('/api/admin/auth/status', {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && data && data.authenticated === false) {
+          setAdminToken(null);
+          try {
+            sessionStorage.removeItem('aldo_admin_token');
+          } catch {
+            // ignore
+          }
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [adminToken]);
 
   useEffect(() => {
     let active = true;
@@ -454,6 +483,11 @@ export default function App() {
   async function handleLogout() {
     await signOut(auth);
     setAdminToken(null);
+    try {
+      sessionStorage.removeItem('aldo_admin_token');
+    } catch {
+      // ignore
+    }
     setAdminAuthModalOpen(false);
     setAuthModalOpen(false);
     setAdminModalOpen(false);
@@ -1105,11 +1139,21 @@ export default function App() {
         isAdmin={isAdmin}
         aldoOnline={aldoOnline}
         orders={orders.filter((o) => !firebaseUser || o.userId === firebaseUser.uid)}
+        entitlements={entitlements.filter((e) => !firebaseUser || e.userId === firebaseUser.uid)}
+        packages={packages}
+        materials={materials}
         certificates={certificates.filter((c) => !firebaseUser || c.userId === firebaseUser.uid)}
         onGoogleLogin={handleGoogleLogin}
         onLogout={handleLogout}
         onOpenAdminPanel={() => openAdminWithGate('ai')}
         onOpenAdminLogin={() => setAdminAuthModalOpen(true)}
+        onOpenDownloads={() => {
+          setAuthModalOpen(false);
+          setActiveTab('materiais');
+          setTimeout(() => {
+            document.getElementById('secao-ativa')?.scrollIntoView({ behavior: 'smooth' });
+          }, 80);
+        }}
         onEnterClassroom={() => {
           setAuthModalOpen(false);
           setActiveTab('sabado');
@@ -1125,6 +1169,11 @@ export default function App() {
         onClose={() => setAdminAuthModalOpen(false)}
         onAuthenticated={(token) => {
           setAdminToken(token);
+          try {
+            sessionStorage.setItem('aldo_admin_token', token);
+          } catch {
+            // ignore
+          }
           setAdminAuthModalOpen(false);
           setAdminModalOpen(true);
         }}
@@ -1148,6 +1197,16 @@ export default function App() {
           concursos={floatingTickerConcursos}
           initialTab={adminInitialTab}
           onConnectGoogleAdmin={handleGoogleLogin}
+          onRequireAdminReauth={() => {
+            setAdminToken(null);
+            try {
+              sessionStorage.removeItem('aldo_admin_token');
+            } catch {
+              // ignore
+            }
+            setAdminModalOpen(false);
+            setAdminAuthModalOpen(true);
+          }}
           onEnterClassroom={() => {
             setAdminModalOpen(false);
             setActiveTab('sabado');

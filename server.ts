@@ -25,8 +25,7 @@ if (!fs.existsSync(RECEIPTS_DIR)) {
   fs.mkdirSync(RECEIPTS_DIR, { recursive: true });
 }
 
-const RUNTIME_SESSION_SECRET =
-  process.env.ADMIN_SESSION_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
+const ADMIN_AUTH_FILE = path.resolve(process.cwd(), 'uploads', '.admin-auth.json');
 
 interface ClaimedAdminRecord {
   username: string;
@@ -34,7 +33,60 @@ interface ClaimedAdminRecord {
   passwordHash: string;
 }
 
-let claimedAdmin: ClaimedAdminRecord | null = null;
+interface PersistedAdminAuthState {
+  sessionSecret: string;
+  claimedAdmin: ClaimedAdminRecord | null;
+}
+
+function loadOrInitAdminAuthState(): PersistedAdminAuthState {
+  try {
+    if (fs.existsSync(ADMIN_AUTH_FILE)) {
+      const raw = JSON.parse(fs.readFileSync(ADMIN_AUTH_FILE, 'utf8'));
+      if (raw && typeof raw.sessionSecret === 'string' && raw.sessionSecret.length >= 32) {
+        return {
+          sessionSecret: raw.sessionSecret,
+          claimedAdmin:
+            raw.claimedAdmin &&
+            typeof raw.claimedAdmin.username === 'string' &&
+            typeof raw.claimedAdmin.salt === 'string' &&
+            typeof raw.claimedAdmin.passwordHash === 'string'
+              ? raw.claimedAdmin
+              : null,
+        };
+      }
+    }
+  } catch {
+    // Re-create clean persisted state if corrupted
+  }
+  const initial: PersistedAdminAuthState = {
+    sessionSecret: crypto.randomBytes(32).toString('hex'),
+    claimedAdmin: null,
+  };
+  try {
+    fs.writeFileSync(ADMIN_AUTH_FILE, JSON.stringify(initial), { mode: 0o600 });
+  } catch {
+    // Ignore disk write failure on read-only FS
+  }
+  return initial;
+}
+
+function saveClaimedAdminState(secret: string, record: ClaimedAdminRecord | null) {
+  try {
+    fs.writeFileSync(
+      ADMIN_AUTH_FILE,
+      JSON.stringify({ sessionSecret: secret, claimedAdmin: record }),
+      { mode: 0o600 }
+    );
+  } catch {
+    // Ignore disk write failure
+  }
+}
+
+const persistedAdminAuth = loadOrInitAdminAuthState();
+const RUNTIME_SESSION_SECRET =
+  process.env.ADMIN_SESSION_SECRET?.trim() || persistedAdminAuth.sessionSecret;
+
+let claimedAdmin: ClaimedAdminRecord | null = persistedAdminAuth.claimedAdmin;
 
 function sha256Equal(a: string, b: string): boolean {
   const hashA = crypto.createHash('sha256').update(a).digest();
@@ -659,6 +711,7 @@ async function startServer() {
       salt,
       passwordHash,
     };
+    saveClaimedAdminState(RUNTIME_SESSION_SECRET, claimedAdmin);
 
     const { token, expiresAt } = signAdminToken(claimedAdmin.username);
     return res.json({ token, username: claimedAdmin.username, expiresAt });
@@ -1040,22 +1093,29 @@ Responda estritamente em JSON válido em Português (Brasil).`;
   // API: Admin AI Generator (Word / PDF Ready Apostila)
   app.post('/api/admin/generate-material', requireAdminBearer, async (req, res) => {
     try {
+      if (!process.env.GEMINI_API_KEY?.trim()) {
+        return res.status(503).json({
+          error: 'Chave da IA (GEMINI_API_KEY) não configurada no servidor.',
+        });
+      }
+
       const { concursoTitle, concurso, state, banca, subject, topics, includeQuestions } = req.body || {};
-      const resolvedConcurso = concursoTitle || concurso;
-      if (!subject || !resolvedConcurso) {
-        return res.status(400).json({ error: 'Informe a disciplina e o concurso de destino.' });
+      const resolvedConcurso = String(concursoTitle || concurso || '').trim();
+      const resolvedSubject = String(subject || '').trim() || 'Conhecimentos do Edital';
+      if (!resolvedConcurso) {
+        return res.status(400).json({ error: 'Informe o concurso ou edital de destino.' });
       }
 
       const prompt = `Você é o Professor e Mestre Aldo Maurício (referência em Macapá/AP e concursos em todo o Brasil).
 Crie uma apostila completa, didática e pronta para exportação em Word e PDF para seus alunos cadastrados.
 
 Concurso/Edital Alvo: ${resolvedConcurso}
-Estado: ${state || 'AP / Nacional'}
-Banca Examinadora: ${banca || 'FGV / Cebraspe / FCC'}
-Disciplina: ${subject}
-Tópicos/Leis solicitadas: ${topics || 'Principais leis, súmulas e artigos mais cobrados no edital'}
+Estado: ${String(state || '').trim() || 'AP / Nacional'}
+Banca Examinadora: ${String(banca || '').trim() || 'FGV / Cebraspe / FCC'}
+Disciplina: ${resolvedSubject}
+Tópicos/Leis solicitadas: ${String(topics || '').trim() || 'Principais leis, súmulas e artigos mais cobrados no edital'}
 
-Estrutura obrigatória em Markdown limpo:
+Estrutura obrigatória em Markdown limpo (sem caracteres decorativos fora do padrão):
 # [Título da Apostila] — Prof. Aldo Maurício
 ## 1. Para Qual Concurso é Indicado & Mapeamento do Edital
 ## 2. Legislação Principal Comentada e Esquematizada
@@ -1069,13 +1129,35 @@ Escreva com profundidade jurídica/pedagógica real, linguagem clara de sala de 
         contents: prompt,
       });
 
+      const contentMarkdown = (response.text || '').trim();
+      if (!contentMarkdown) {
+        return res.status(502).json({
+          error: 'A IA retornou uma resposta vazia. Tente ajustar a disciplina ou tópicos e gerar novamente.',
+        });
+      }
+
       return res.json({
-        contentMarkdown: response.text || '',
+        title: `${resolvedSubject} — ${resolvedConcurso}`.slice(0, 160),
+        contentMarkdown,
         generatedAt: new Date().toISOString(),
       });
-    } catch (err) {
+    } catch (err: any) {
       console.error('AI material generator error:', err);
-      return res.status(500).json({ error: 'Erro ao gerar apostila com IA.' });
+      const status = Number(err?.status || err?.code || 500);
+      const rawMsg = String(err?.message || '');
+      if (status === 429 || rawMsg.includes('RESOURCE_EXHAUSTED')) {
+        return res.status(429).json({
+          error: 'Limite temporário de requisições da IA atingido. Aguarde alguns segundos e tente novamente.',
+        });
+      }
+      if (status === 401 || status === 403 || rawMsg.includes('API_KEY')) {
+        return res.status(503).json({
+          error: 'Falha de autenticação na chave da IA (GEMINI_API_KEY). Verifique a configuração do servidor.',
+        });
+      }
+      return res.status(500).json({
+        error: `Erro ao gerar apostila com IA${rawMsg ? `: ${rawMsg.slice(0, 160)}` : '.'}`,
+      });
     }
   });
 

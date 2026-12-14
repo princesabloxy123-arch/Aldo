@@ -9,11 +9,33 @@ function sanitizeFilename(name: string): string {
     .slice(0, 64) || 'apostila_prof_aldo';
 }
 
+function cleanPdfText(input: string): string {
+  return String(input || '')
+    .replace(/[✅✔]/g, '[OK]')
+    .replace(/[❌✖]/g, '[X]')
+    .replace(/[⚠️]/g, '[!]')
+    .replace(/[📌🎯⚖️📚🔥💡📝➡️➜➤•]/g, '-')
+    .replace(/[—–]/g, '-')
+    .replace(/[“”]/g, '"')
+    .replace(/[‘’]/g, "'")
+    .replace(/[\u{1F000}-\u{1FFFF}\u{2600}-\u{27BF}]/gu, '');
+}
+
+function escapeHtml(input: string): string {
+  return String(input || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
 export function downloadAsPdf(
   title: string,
   contentMarkdown: string,
   studentName?: string
 ) {
+  const safeTitle = cleanPdfText(title || 'Apostila Prof. Aldo Mauricio');
+  const safeStudent = studentName ? cleanPdfText(studentName) : '';
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
@@ -26,13 +48,13 @@ export function downloadAsPdf(
   doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13);
-  doc.text('PROF. ALDO MAURÍCIO — MATERIAL DE CONCURSO', margin, 11);
+  doc.text('PROF. ALDO MAURÍCIO - MATERIAL DE CONCURSO', margin, 11);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);
   doc.setTextColor(226, 232, 240);
   doc.text(
-    studentName
-      ? `Licenciado para: ${studentName} · Macapá/AP & Brasil`
+    safeStudent
+      ? `Licenciado para: ${safeStudent} · Macapá/AP & Brasil`
       : 'Plataforma Oficial de Concursos · Macapá/AP & Brasil',
     margin,
     18
@@ -42,7 +64,7 @@ export function downloadAsPdf(
   doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(15);
-  const titleLines = doc.splitTextToSize(title, maxLineWidth);
+  const titleLines = doc.splitTextToSize(safeTitle, maxLineWidth);
   doc.text(titleLines, margin, y);
   y += titleLines.length * 7 + 4;
 
@@ -50,7 +72,7 @@ export function downloadAsPdf(
   doc.line(margin, y, pageWidth - margin, y);
   y += 7;
 
-  const cleanLines = contentMarkdown
+  const cleanLines = cleanPdfText(contentMarkdown)
     .replace(/\*\*(.*?)\*\*/g, '$1')
     .replace(/\*(.*?)\*/g, '$1')
     .split('\n');
@@ -102,7 +124,7 @@ export function downloadAsPdf(
     y += 1.5;
   }
 
-  doc.save(`${sanitizeFilename(title)}.pdf`);
+  doc.save(`${sanitizeFilename(safeTitle)}.pdf`);
 }
 
 export function downloadAsWord(
@@ -110,7 +132,9 @@ export function downloadAsWord(
   contentMarkdown: string,
   studentName?: string
 ) {
-  const escapedLines = contentMarkdown
+  const safeTitle = escapeHtml(title || 'Apostila Prof. Aldo Maurício');
+  const safeStudent = studentName ? escapeHtml(studentName) : '';
+  const escapedLines = (contentMarkdown || '')
     .split('\n')
     .map((line) => {
       const t = line.trim();
@@ -133,7 +157,7 @@ export function downloadAsWord(
 <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" lang="pt-BR">
 <head>
 <meta charset="utf-8" />
-<title>${title}</title>
+<title>${safeTitle}</title>
 <style>
   body { font-family: Calibri, Arial, sans-serif; color: #0f172a; line-height: 1.55; margin: 36px; }
   .header { border-bottom: 2px solid #0f172a; padding-bottom: 10px; margin-bottom: 20px; }
@@ -148,8 +172,8 @@ export function downloadAsWord(
 <body>
   <div class="header">
     <div class="brand">Prof. Aldo Maurício · Plataforma de Concursos (Macapá/AP & Brasil)</div>
-    <h1>${title}</h1>
-    <p style="font-size:10pt;color:#475569;">${studentName ? `Aluno licenciado: ${studentName}` : 'Material oficial para estudo'}</p>
+    <h1>${safeTitle}</h1>
+    <p style="font-size:10pt;color:#475569;">${safeStudent ? `Aluno licenciado: ${safeStudent}` : 'Material oficial para estudo'}</p>
   </div>
   ${escapedLines}
 </body>

@@ -19,7 +19,15 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { deleteDoc, doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
+import {
+  arrayUnion,
+  deleteDoc,
+  doc,
+  getDoc,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+} from 'firebase/firestore';
 import {
   db,
   formatCurrencyBRL,
@@ -57,6 +65,7 @@ interface AdminPanelModalProps {
   initialTab?: AdminTab;
   onEnterClassroom?: () => void;
   onConnectGoogleAdmin?: () => Promise<void>;
+  onRequireAdminReauth?: () => void;
 }
 
 export type AdminTab =
@@ -85,6 +94,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   initialTab,
   onEnterClassroom,
   onConnectGoogleAdmin,
+  onRequireAdminReauth,
 }) => {
   const [tab, setTab] = useState<AdminTab>(initialTab || 'ai');
 
@@ -98,7 +108,9 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   const [aiPriceReais, setAiPriceReais] = useState('29.90');
   const [aiPackageId, setAiPackageId] = useState(packages[0]?.id || 'pkg_amapa_essencial');
   const [aiLoading, setAiLoading] = useState(false);
+  const [aiPublishing, setAiPublishing] = useState(false);
   const [aiStatusMsg, setAiStatusMsg] = useState<string | null>(null);
+  const [aiIsError, setAiIsError] = useState(false);
 
   // Manual / Edital Add PDF & Word State
   const [pdfTitle, setPdfTitle] = useState('');
@@ -116,6 +128,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   const [pdfSaving, setPdfSaving] = useState(false);
   const [pdfPullingEdital, setPdfPullingEdital] = useState(false);
   const [pdfMsg, setPdfMsg] = useState<string | null>(null);
+  const [pdfIsError, setPdfIsError] = useState(false);
 
   const [pkgTitle, setPkgTitle] = useState('');
   const [pkgSubtitle, setPkgSubtitle] = useState('');
@@ -125,6 +138,10 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   const [pkgDesc, setPkgDesc] = useState('');
   const [pkgSelectedMatIds, setPkgSelectedMatIds] = useState<string[]>([]);
   const [pkgSaving, setPkgSaving] = useState(false);
+  const [pkgStatusMsg, setPkgStatusMsg] = useState<string | null>(null);
+  const [pkgIsError, setPkgIsError] = useState(false);
+  const [editingPkgId, setEditingPkgId] = useState<string | null>(null);
+  const [editingPkgMatIds, setEditingPkgMatIds] = useState<string[]>([]);
 
   const [pixKey, setPixKey] = useState(platformConfig.pixKey);
   const [pixReceiverName, setPixReceiverName] = useState(platformConfig.pixReceiverName);
@@ -152,6 +169,9 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   const [studentSearch, setStudentSearch] = useState('');
   const [passwordDrafts, setPasswordDrafts] = useState<Record<string, string>>({});
   const [studentActionMsg, setStudentActionMsg] = useState<string | null>(null);
+  const [studentActionIsError, setStudentActionIsError] = useState(false);
+  const [pixActionMsg, setPixActionMsg] = useState<string | null>(null);
+  const [pixActionIsError, setPixActionIsError] = useState(false);
   const [copiedStudentMsg, setCopiedStudentMsg] = useState(false);
 
   useEffect(() => {
@@ -180,9 +200,82 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
 
   if (!open) return null;
 
+  async function parseApiJson(res: Response): Promise<any> {
+    const text = await res.text();
+    try {
+      return text ? JSON.parse(text) : {};
+    } catch {
+      return { error: text.slice(0, 180) || `Resposta inválida do servidor (HTTP ${res.status})` };
+    }
+  }
+
+  async function syncMaterialIntoPackage(pkgId: string, matId: string) {
+    if (!pkgId || !matId) return;
+    const pkgRef = doc(db, 'packages', pkgId);
+    const pkgSnap = await getDoc(pkgRef);
+    if (!pkgSnap.exists()) {
+      const seedPkg = packages.find((p) => p.id === pkgId);
+      if (seedPkg) {
+        const nextIds = Array.from(new Set([...(seedPkg.includedMaterialIds || []), matId])).slice(0, 50);
+        await setDoc(pkgRef, {
+          ...seedPkg,
+          includedMaterialIds: nextIds,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      return;
+    }
+    const current = (pkgSnap.data()?.includedMaterialIds as string[] | undefined) || [];
+    if (!current.includes(matId) && current.length < 50) {
+      await updateDoc(pkgRef, {
+        includedMaterialIds: arrayUnion(matId),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  }
+
+  async function ensureSeedMaterialInFirestore(matId: string) {
+    const seedMat = SEED_MATERIALS.find((s) => s.id === matId);
+    if (!seedMat) return;
+    const matRef = doc(db, 'materials', seedMat.id);
+    const matSnap = await getDoc(matRef);
+    if (!matSnap.exists()) {
+      const { contentMarkdown, ...meta } = seedMat;
+      await setDoc(matRef, {
+        ...meta,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      await setDoc(doc(db, 'materials', seedMat.id, 'protected', 'payload'), {
+        materialId: seedMat.id,
+        contentMarkdown,
+        externalFileUrl: '',
+        updatedAt: serverTimestamp(),
+      });
+      return;
+    }
+    const payloadRef = doc(db, 'materials', seedMat.id, 'protected', 'payload');
+    const payloadSnap = await getDoc(payloadRef);
+    if (!payloadSnap.exists()) {
+      await setDoc(payloadRef, {
+        materialId: seedMat.id,
+        contentMarkdown: seedMat.contentMarkdown,
+        externalFileUrl: '',
+        updatedAt: serverTimestamp(),
+      });
+    }
+  }
+
   async function handleGenerateAiMaterial(e: React.FormEvent) {
     e.preventDefault();
+    if (!aiConcurso.trim() || !aiSubject.trim()) {
+      setAiIsError(true);
+      setAiStatusMsg('Informe o Concurso / Edital Alvo e a Disciplina antes de gerar.');
+      return;
+    }
     setAiLoading(true);
+    setAiIsError(false);
     setAiStatusMsg(null);
     try {
       const res = await fetch('/api/admin/generate-material', {
@@ -192,21 +285,37 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
           ...(adminToken ? { Authorization: `Bearer ${adminToken}` } : {}),
         },
         body: JSON.stringify({
-          concursoTitle: aiConcurso,
-          state: aiState,
-          banca: aiBanca,
-          subject: aiSubject,
-          topics: aiTopics,
+          concursoTitle: aiConcurso.trim(),
+          state: aiState.trim() || 'AP',
+          banca: aiBanca.trim() || 'FGV / Cebraspe / FCC',
+          subject: aiSubject.trim(),
+          topics: aiTopics.trim(),
           includeQuestions: true,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Erro ao gerar apostila.');
-      setAiContent(data.contentMarkdown || '');
-      setAiGeneratedTitle(`${aiSubject} — ${aiConcurso}`);
-      setAiStatusMsg('Apostila gerada com sucesso! Revise, exporte em PDF/Word ou publique para os alunos.');
+      const data = await parseApiJson(res);
+      if (res.status === 401) {
+        setAiIsError(true);
+        setAiStatusMsg(
+          'Sua sessão de administrador expirou após atualização do servidor. Clique em "Reconectar Painel" ou faça login novamente.'
+        );
+        return;
+      }
+      if (!res.ok) throw new Error(data?.error || 'Erro ao gerar apostila pela IA.');
+      if (!data?.contentMarkdown || !String(data.contentMarkdown).trim()) {
+        throw new Error('A IA não retornou texto para a apostila. Tente detalhar mais os tópicos.');
+      }
+      setAiContent(String(data.contentMarkdown));
+      setAiGeneratedTitle(
+        String(data.title || `${aiSubject.trim()} — ${aiConcurso.trim()}`).slice(0, 180)
+      );
+      setAiIsError(false);
+      setAiStatusMsg(
+        'Apostila gerada com sucesso pela IA! Agora você pode baixar em PDF / Word ou publicar para os alunos.'
+      );
     } catch (err) {
-      setAiStatusMsg(`Erro: ${(err as Error).message}`);
+      setAiIsError(true);
+      setAiStatusMsg(`Erro na geração IA: ${(err as Error).message}`);
     } finally {
       setAiLoading(false);
     }
@@ -214,19 +323,35 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
 
   async function handlePublishGeneratedMaterial() {
     if (!aiContent.trim()) return;
+    if (!isFirebaseAdmin) {
+      setAiIsError(true);
+      setAiStatusMsg(
+        'Conecte sua conta Google Admin no banner amarelo acima para salvar na loja (você já pode baixar o PDF e o Word aqui ao lado).'
+      );
+      return;
+    }
+    setAiPublishing(true);
+    setAiIsError(false);
     const matId = `mat_${Date.now()}`;
-    const priceCents = Math.max(0, Math.round(parseFloat(aiPriceReais.replace(',', '.') || '0') * 100));
+    const priceCents = Math.max(
+      0,
+      Math.round(parseFloat((aiPriceReais || '0').replace(',', '.')) * 100) || 0
+    );
+    const safeTitle = (aiGeneratedTitle.trim() || `${aiSubject.trim()} — ${aiConcurso.trim()}`).slice(0, 180);
+    const safeSubject = (aiSubject.trim() || 'Conhecimentos de Edital').slice(0, 100);
+    const safeConcurso = (aiConcurso.trim() || 'Concursos Abertos AP & Nacional').slice(0, 180);
+    const safeState = (aiState.trim() || 'AP').slice(0, 20);
 
     try {
       await setDoc(doc(db, 'materials', matId), {
         id: matId,
-        title: aiGeneratedTitle.trim().slice(0, 180),
-        subject: aiSubject.trim().slice(0, 100),
-        targetConcurso: aiConcurso.trim().slice(0, 180),
-        targetState: aiState.trim().slice(0, 20),
-        banca: aiBanca.trim().slice(0, 80),
-        summary: `Material elaborado pelo Prof. Aldo Maurício para ${aiConcurso}. Conteúdo: ${aiTopics}`.slice(0, 950),
-        lawsIncluded: aiTopics.trim().slice(0, 480),
+        title: safeTitle.length >= 2 ? safeTitle : 'Apostila Prof. Aldo Maurício',
+        subject: safeSubject.length >= 2 ? safeSubject : 'Legislação',
+        targetConcurso: safeConcurso.length >= 2 ? safeConcurso : 'Concursos AP',
+        targetState: safeState.length >= 2 ? safeState : 'AP',
+        banca: (aiBanca.trim() || 'Diversas Bancas').slice(0, 80),
+        summary: `Material elaborado pelo Prof. Aldo Maurício para ${safeConcurso}. Conteúdo: ${aiTopics}`.slice(0, 950),
+        lawsIncluded: (aiTopics.trim() || 'Conteúdo completo do edital').slice(0, 480),
         packageId: aiPackageId || '',
         priceCents,
         isFree: priceCents === 0,
@@ -243,28 +368,53 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
         updatedAt: serverTimestamp(),
       });
 
-      setAiStatusMsg('Material publicado na loja e pronto para liberação via Pix e download em PDF/Word!');
+      if (aiPackageId) {
+        await syncMaterialIntoPackage(aiPackageId, matId);
+      }
+
+      setAiIsError(false);
+      setAiStatusMsg(
+        aiPackageId
+          ? 'Apostila publicada na loja, vinculada ao pacote e pronta para download em PDF/Word!'
+          : 'Material publicado na loja e pronto para liberação via Pix e download em PDF/Word!'
+      );
     } catch (err) {
+      setAiIsError(true);
+      setAiStatusMsg(
+        'Não foi possível salvar no catálogo. Verifique se a conta Google Admin está conectada.'
+      );
       handleFirestoreError(err, OperationType.WRITE, `materials/${matId}`);
+    } finally {
+      setAiPublishing(false);
     }
   }
 
   async function handleCreatePackage(e: React.FormEvent) {
     e.preventDefault();
     if (!pkgTitle.trim()) return;
+    if (!isFirebaseAdmin) {
+      setPkgIsError(true);
+      setPkgStatusMsg('Conecte a conta Google Admin no banner amarelo acima para criar pacotes.');
+      return;
+    }
     setPkgSaving(true);
+    setPkgStatusMsg(null);
+    setPkgIsError(false);
     const pkgId = `pkg_${Date.now()}`;
-    const priceCents = Math.max(0, Math.round(parseFloat(pkgPriceReais.replace(',', '.') || '0') * 100));
+    const priceCents = Math.max(
+      0,
+      Math.round(parseFloat((pkgPriceReais || '0').replace(',', '.')) * 100) || 0
+    );
     try {
       await setDoc(doc(db, 'packages', pkgId), {
         id: pkgId,
-        title: pkgTitle.trim(),
-        subtitle: pkgSubtitle.trim(),
-        description: pkgDesc.trim() || `Pacote direcionado para ${pkgConcursos}`,
+        title: pkgTitle.trim().slice(0, 160),
+        subtitle: pkgSubtitle.trim().slice(0, 240),
+        description: (pkgDesc.trim() || `Pacote direcionado para ${pkgConcursos}`).slice(0, 1450),
         priceCents,
-        stateFocus: pkgStateFocus.trim() || 'AP',
-        targetConcursos: pkgConcursos.trim() || 'Concursos Estaduais e Municipais',
-        includedMaterialIds: pkgSelectedMatIds,
+        stateFocus: (pkgStateFocus.trim() || 'AP').slice(0, 20),
+        targetConcursos: (pkgConcursos.trim() || 'Concursos Estaduais e Municipais').slice(0, 290),
+        includedMaterialIds: pkgSelectedMatIds.slice(0, 50),
         includesSaturdayLive: true,
         active: true,
         createdAt: serverTimestamp(),
@@ -275,8 +425,37 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
       setPkgConcursos('');
       setPkgDesc('');
       setPkgSelectedMatIds([]);
+      setPkgIsError(false);
+      setPkgStatusMsg('Pacote criado e publicado na loja com sucesso!');
     } catch (err) {
+      setPkgIsError(true);
+      setPkgStatusMsg('Erro ao criar pacote no catálogo.');
       handleFirestoreError(err, OperationType.CREATE, `packages/${pkgId}`);
+    } finally {
+      setPkgSaving(false);
+    }
+  }
+
+  async function handleSavePackageMaterials(pkg: StudyPackage) {
+    if (!isFirebaseAdmin) {
+      setPkgIsError(true);
+      setPkgStatusMsg('Conecte o Google Admin acima para alterar os PDFs do pacote.');
+      return;
+    }
+    setPkgSaving(true);
+    setPkgStatusMsg(null);
+    try {
+      await updateDoc(doc(db, 'packages', pkg.id), {
+        includedMaterialIds: editingPkgMatIds.slice(0, 50),
+        updatedAt: serverTimestamp(),
+      });
+      setEditingPkgId(null);
+      setPkgIsError(false);
+      setPkgStatusMsg(`PDFs incluídos em "${pkg.title}" atualizados (${editingPkgMatIds.length} apostilas)!`);
+    } catch (err) {
+      setPkgIsError(true);
+      setPkgStatusMsg('Erro ao atualizar as apostilas do pacote.');
+      handleFirestoreError(err, OperationType.UPDATE, `packages/${pkg.id}`);
     } finally {
       setPkgSaving(false);
     }
@@ -285,6 +464,11 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   async function handleSavePixConfig(e: React.FormEvent) {
     e.preventDefault();
     setPixSavedMsg(null);
+    if (!isFirebaseAdmin) {
+      setPixActionIsError(true);
+      setPixActionMsg('Conecte a conta Google Admin acima para salvar a chave Pix.');
+      return;
+    }
     try {
       await setDoc(doc(db, 'platformConfig', 'settings'), {
         pixKey: pixKey.trim(),
@@ -301,6 +485,8 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
       });
       setPixSavedMsg('Configuração do Pix do Prof. Aldo salva e ativa na plataforma!');
     } catch (err) {
+      setPixActionIsError(true);
+      setPixActionMsg('Erro ao salvar configuração do Pix.');
       handleFirestoreError(err, OperationType.WRITE, 'platformConfig/settings');
     }
   }
@@ -308,17 +494,19 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   async function handlePullEditalKnowledgeForPdf(selected?: ConcursoItem) {
     const concursoName = (selected?.title || pdfConcurso).trim();
     if (!concursoName) {
+      setPdfIsError(true);
       setPdfMsg('Selecione um concurso ou informe o nome do edital primeiro.');
       return;
     }
     setPdfPullingEdital(true);
+    setPdfIsError(false);
     setPdfMsg(null);
     if (selected) {
       setPdfConcurso(selected.title);
       setPdfState(selected.state || 'AP');
-      setPdfLaws(selected.mainLaws.join(', '));
+      setPdfLaws((selected.mainLaws || []).join(', '));
       setPdfTitle(`Apostila Completa: ${selected.title}`.slice(0, 140));
-      setPdfSummary(selected.previewSummary);
+      setPdfSummary(selected.previewSummary || '');
     }
     try {
       const res = await fetch('/api/admin/generate-material', {
@@ -329,20 +517,32 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
         },
         body: JSON.stringify({
           concurso: concursoName,
-          state: selected?.state || pdfState,
-          banca: pdfBanca,
-          subject: pdfSubject,
+          state: selected?.state || pdfState || 'AP',
+          banca: pdfBanca || 'FGV / Cebraspe / FCC',
+          subject: pdfSubject || 'Conhecimentos do Edital',
           topics: selected
-            ? `${selected.subjectsPreview.join(', ')}; Leis: ${selected.mainLaws.join(', ')}`
+            ? `${(selected.subjectsPreview || []).join(', ')}; Leis: ${(selected.mainLaws || []).join(', ')}`
             : pdfLaws || 'Conhecimentos gerais e específicos previstos no edital',
         }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Erro ao puxar conhecimentos do edital.');
-      if (data.title && !selected) setPdfTitle(data.title);
-      setPdfContent(data.contentMarkdown || '');
-      setPdfMsg('Conhecimentos do edital puxados com sucesso! Revise o texto e clique em Publicar.');
+      const data = await parseApiJson(res);
+      if (res.status === 401) {
+        setPdfIsError(true);
+        setPdfMsg('Sessão de administrador expirada. Entre novamente no painel para usar a IA.');
+        return;
+      }
+      if (!res.ok) throw new Error(data?.error || 'Erro ao puxar conhecimentos do edital.');
+      if (!data?.contentMarkdown || !String(data.contentMarkdown).trim()) {
+        throw new Error('A IA não retornou conteúdo para este edital. Tente novamente.');
+      }
+      if (data.title && !selected && !pdfTitle.trim()) {
+        setPdfTitle(String(data.title).slice(0, 140));
+      }
+      setPdfContent(String(data.contentMarkdown));
+      setPdfIsError(false);
+      setPdfMsg('Conhecimentos do edital gerados pela IA! Baixe em PDF/Word ou clique em Publicar.');
     } catch (err) {
+      setPdfIsError(true);
       setPdfMsg((err as Error).message);
     } finally {
       setPdfPullingEdital(false);
@@ -352,21 +552,35 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   async function handleAddManualPdfWord(e: React.FormEvent) {
     e.preventDefault();
     if (!pdfTitle.trim() || (!pdfContent.trim() && !pdfExternalUrl.trim())) {
+      setPdfIsError(true);
       setPdfMsg('Informe o título e o texto preparado da apostila (ou link do arquivo).');
       return;
     }
+    if (!isFirebaseAdmin) {
+      setPdfIsError(true);
+      setPdfMsg('Conecte a conta Google Admin no banner amarelo acima para publicar na plataforma.');
+      return;
+    }
     setPdfSaving(true);
+    setPdfIsError(false);
     setPdfMsg(null);
     const matId = `mat_${Date.now()}`;
-    const priceCents = Math.max(0, Math.round(parseFloat(pdfPriceReais.replace(',', '.') || '0') * 100));
+    const priceCents = Math.max(
+      0,
+      Math.round(parseFloat((pdfPriceReais || '0').replace(',', '.')) * 100) || 0
+    );
+    const safeTitle = pdfTitle.trim().slice(0, 180);
+    const safeSubject = (pdfSubject.trim() || 'Conhecimentos de Edital').slice(0, 100);
+    const safeConcurso = (pdfConcurso.trim() || 'Concursos Abertos (AP & Brasil)').slice(0, 180);
+    const safeState = (pdfState.trim() || 'AP').slice(0, 20);
     try {
       await setDoc(doc(db, 'materials', matId), {
         id: matId,
-        title: pdfTitle.trim().slice(0, 180),
-        subject: pdfSubject.trim().slice(0, 100) || 'Conhecimentos de Edital',
-        targetConcurso: pdfConcurso.trim().slice(0, 180) || 'Concursos Abertos (AP & Brasil)',
-        targetState: pdfState.trim().slice(0, 20) || 'AP',
-        banca: pdfBanca.trim().slice(0, 80) || 'Diversas Bancas',
+        title: safeTitle.length >= 2 ? safeTitle : 'Apostila Prof. Aldo',
+        subject: safeSubject.length >= 2 ? safeSubject : 'Edital',
+        targetConcurso: safeConcurso.length >= 2 ? safeConcurso : 'Concursos AP',
+        targetState: safeState.length >= 2 ? safeState : 'AP',
+        banca: (pdfBanca.trim() || 'Diversas Bancas').slice(0, 80),
         summary: (pdfSummary.trim() || `Apostila preparada pelo Prof. Dr. Aldo Maurício para ${pdfConcurso || pdfTitle}.`).slice(0, 950),
         lawsIncluded: (pdfLaws.trim() || 'Conteúdo conforme edital').slice(0, 480),
         packageId: pdfPackageId || '',
@@ -380,10 +594,14 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
 
       await setDoc(doc(db, 'materials', matId, 'protected', 'payload'), {
         materialId: matId,
-        contentMarkdown: (pdfContent.trim() || `# ${pdfTitle.trim()}\n\nMaterial disponível no link anexo.`).slice(0, 118000),
-        externalFileUrl: pdfExternalUrl.trim().slice(0, 1000),
+        contentMarkdown: (pdfContent.trim() || `# ${pdfTitle.trim()}\n\nMaterial disponível no link anexo: ${pdfExternalUrl.trim()}`).slice(0, 118000),
+        externalFileUrl: pdfExternalUrl.trim().slice(0, 500),
         updatedAt: serverTimestamp(),
       });
+
+      if (pdfPackageId) {
+        await syncMaterialIntoPackage(pdfPackageId, matId);
+      }
 
       setPdfTitle('');
       setPdfConcurso('');
@@ -391,8 +609,11 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
       setPdfSummary('');
       setPdfExternalUrl('');
       setPdfContent('');
-      setPdfMsg('PDF / Word adicionado! Já está visível para compra na página e na caixa flutuante.');
+      setPdfIsError(false);
+      setPdfMsg('PDF / Word adicionado e vinculado! Já está visível para compra e download.');
     } catch (err) {
+      setPdfIsError(true);
+      setPdfMsg('Erro ao publicar apostila no catálogo.');
       handleFirestoreError(err, OperationType.WRITE, `materials/${matId}`);
     } finally {
       setPdfSaving(false);
@@ -400,7 +621,13 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   }
 
   async function handleSyncReadySeedMaterials() {
+    if (!isFirebaseAdmin) {
+      setPdfIsError(true);
+      setPdfMsg('Conecte a conta Google Admin no banner amarelo acima para publicar os 10 PDFs.');
+      return;
+    }
     setPdfSaving(true);
+    setPdfIsError(false);
     setPdfMsg(null);
     let added = 0;
     try {
@@ -429,6 +656,8 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
           : 'Todos os 10 PDFs/Words prontos de editais já estão publicados no catálogo!'
       );
     } catch (err) {
+      setPdfIsError(true);
+      setPdfMsg('Erro ao sincronizar PDFs prontos.');
       handleFirestoreError(err, OperationType.WRITE, 'materials');
     } finally {
       setPdfSaving(false);
@@ -436,6 +665,13 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   }
 
   async function handleOrderDecision(order: PaymentOrder, decision: 'approved' | 'rejected') {
+    if (!isFirebaseAdmin) {
+      setPixActionIsError(true);
+      setPixActionMsg('Conecte a conta Google Admin no banner amarelo acima para aprovar ou recusar comprovantes.');
+      return;
+    }
+    setPixActionMsg(null);
+    setPixActionIsError(false);
     try {
       await updateDoc(doc(db, 'orders', order.id), {
         status: decision,
@@ -458,39 +694,62 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
           createdAt: serverTimestamp(),
         });
 
+        if (order.itemType === 'material') {
+          await ensureSeedMaterialInFirestore(order.itemId);
+        }
+
         if (order.itemType === 'package') {
           const pkg = packages.find((p) => p.id === order.itemId);
-          if (pkg) {
-            for (const matId of pkg.includedMaterialIds) {
-              const mEntId = `${order.userId}_${matId}`;
-              await setDoc(doc(db, 'entitlements', mEntId), {
-                id: mEntId,
-                userId: order.userId,
-                itemType: 'material',
-                itemId: matId,
-                orderId: order.id,
-                grantedBy: adminUid,
-                createdAt: serverTimestamp(),
-              });
-            }
-            if (pkg.includesSaturdayLive) {
-              await updateDoc(doc(db, 'users', order.userId), {
-                saturdayAccess: true,
-                updatedAt: serverTimestamp(),
-              });
-            }
+          const linkedMatIds = Array.from(
+            new Set([
+              ...(pkg?.includedMaterialIds || []),
+              ...materials.filter((m) => m.packageId === order.itemId).map((m) => m.id),
+            ])
+          );
+          for (const matId of linkedMatIds) {
+            const mEntId = `${order.userId}_${matId}`;
+            await setDoc(doc(db, 'entitlements', mEntId), {
+              id: mEntId,
+              userId: order.userId,
+              itemType: 'material',
+              itemId: matId,
+              orderId: order.id,
+              grantedBy: adminUid,
+              createdAt: serverTimestamp(),
+            });
+            await ensureSeedMaterialInFirestore(matId);
           }
+          if (pkg?.includesSaturdayLive) {
+            await updateDoc(doc(db, 'users', order.userId), {
+              saturdayAccess: true,
+              updatedAt: serverTimestamp(),
+            });
+          }
+          setPixActionMsg(
+            `Pacote "${order.itemTitle}" aprovado e ${linkedMatIds.length} apostila(s) liberada(s) para ${order.userName}!`
+          );
+        } else {
+          setPixActionMsg(`Material "${order.itemTitle}" liberado para ${order.userName}!`);
         }
       }
     } catch (err) {
+      setPixActionIsError(true);
+      setPixActionMsg('Erro ao processar pedido Pix no banco de dados.');
       handleFirestoreError(err, OperationType.UPDATE, `orders/${order.id}`);
     }
   }
 
   async function handleGrantMaterialToStudent(student: UserProfile, materialId: string) {
+    if (!isFirebaseAdmin) {
+      setStudentActionIsError(true);
+      setStudentActionMsg('Conecte a conta Google Admin acima para liberar apostilas para alunos.');
+      return;
+    }
     const entId = `${student.uid}_${materialId}`;
     const mat = materials.find((m) => m.id === materialId);
+    setStudentActionIsError(false);
     try {
+      await ensureSeedMaterialInFirestore(materialId);
       await setDoc(doc(db, 'entitlements', entId), {
         id: entId,
         userId: student.uid,
@@ -504,15 +763,41 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
         `Material "${mat?.title || materialId}" liberado para ${student.name} (Senha: ${student.downloadPassword}).`
       );
     } catch (err) {
+      setStudentActionIsError(true);
+      setStudentActionMsg('Erro ao liberar material para o aluno.');
       handleFirestoreError(err, OperationType.CREATE, `entitlements/${entId}`);
     }
   }
 
   async function handleGrantPackageToStudent(student: UserProfile, packageId: string) {
+    if (!isFirebaseAdmin) {
+      setStudentActionIsError(true);
+      setStudentActionMsg('Conecte a conta Google Admin acima para liberar pacotes para alunos.');
+      return;
+    }
     const pkg = packages.find((p) => p.id === packageId);
     if (!pkg) return;
     const pkgEntId = `${student.uid}_${pkg.id}`;
+    setStudentActionIsError(false);
     try {
+      // Ensure package document exists in Firestore with all linked materials
+      const allMatIds = Array.from(
+        new Set([
+          ...(pkg.includedMaterialIds || []),
+          ...materials.filter((m) => m.packageId === pkg.id).map((m) => m.id),
+        ])
+      );
+      const pkgRef = doc(db, 'packages', pkg.id);
+      const pkgSnap = await getDoc(pkgRef);
+      if (!pkgSnap.exists()) {
+        await setDoc(pkgRef, {
+          ...pkg,
+          includedMaterialIds: allMatIds.slice(0, 50),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
       await setDoc(doc(db, 'entitlements', pkgEntId), {
         id: pkgEntId,
         userId: student.uid,
@@ -523,7 +808,8 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
         createdAt: serverTimestamp(),
       });
 
-      for (const matId of pkg.includedMaterialIds) {
+      for (const matId of allMatIds) {
+        await ensureSeedMaterialInFirestore(matId);
         const matEntId = `${student.uid}_${matId}`;
         await setDoc(doc(db, 'entitlements', matEntId), {
           id: matEntId,
@@ -544,23 +830,38 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
       }
 
       setStudentActionMsg(
-        `Pacote "${pkg.title}" (+${pkg.includedMaterialIds.length} PDFs${pkg.includesSaturdayLive ? ' e Sala ao Vivo' : ''}) liberado para ${student.name}! Senha do aluno: ${student.downloadPassword}`
+        `Pacote "${pkg.title}" (+${allMatIds.length} apostilas PDF/Word${pkg.includesSaturdayLive ? ' e Sala ao Vivo' : ''}) liberado para ${student.name}! Senha de download do aluno: ${student.downloadPassword}`
       );
     } catch (err) {
+      setStudentActionIsError(true);
+      setStudentActionMsg('Erro ao liberar pacote para o aluno. Tente novamente.');
       handleFirestoreError(err, OperationType.CREATE, `entitlements/${pkgEntId}`);
     }
   }
 
   async function handleRevokeEntitlement(entId: string, label: string) {
+    if (!isFirebaseAdmin) {
+      setStudentActionIsError(true);
+      setStudentActionMsg('Conecte a conta Google Admin acima para gerenciar liberações.');
+      return;
+    }
+    setStudentActionIsError(false);
     try {
       await deleteDoc(doc(db, 'entitlements', entId));
       setStudentActionMsg(`Liberação de "${label}" removida.`);
     } catch (err) {
+      setStudentActionIsError(true);
+      setStudentActionMsg('Erro ao remover liberação.');
       handleFirestoreError(err, OperationType.DELETE, `entitlements/${entId}`);
     }
   }
 
   async function handleUpdateStudentPassword(student: UserProfile, customPassword?: string) {
+    if (!isFirebaseAdmin) {
+      setStudentActionIsError(true);
+      setStudentActionMsg('Conecte a conta Google Admin acima para salvar a senha do aluno.');
+      return;
+    }
     const nextPassword = (
       customPassword ??
       passwordDrafts[student.uid] ??
@@ -570,10 +871,12 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
       .slice(0, 32);
 
     if (nextPassword.length < 4) {
+      setStudentActionIsError(true);
       setStudentActionMsg('A senha do usuário deve ter no mínimo 4 caracteres.');
       return;
     }
 
+    setStudentActionIsError(false);
     try {
       await updateDoc(doc(db, 'users', student.uid), {
         downloadPassword: nextPassword,
@@ -584,6 +887,8 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
         `Nova senha "${nextPassword}" gerada e salva para ${student.name} (${student.email}).`
       );
     } catch (err) {
+      setStudentActionIsError(true);
+      setStudentActionMsg('Erro ao atualizar senha do aluno.');
       handleFirestoreError(err, OperationType.UPDATE, `users/${student.uid}`);
     }
   }
@@ -917,18 +1222,72 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                   className={inputClass}
                 />
 
-                <textarea
-                  rows={6}
-                  value={pdfContent}
-                  onChange={(e) => setPdfContent(e.target.value)}
-                  placeholder="Texto preparado que vai cair na prova (pode digitar, colar ou clicar em 'Puxar Conhecimentos')..."
-                  className="w-full px-3 py-2 text-xs font-mono border border-slate-700 rounded-lg bg-slate-900 text-slate-100 placeholder:text-slate-500"
-                />
+                <div className="space-y-2">
+                  {pdfContent.trim() && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-900 border border-slate-800 rounded-lg px-3 py-2">
+                      <span className="text-[11px] font-semibold text-emerald-300">
+                        Conteúdo pronto para baixar:
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            downloadAsPdf(
+                              pdfTitle.trim() || pdfConcurso.trim() || 'Apostila Prof. Aldo',
+                              pdfContent,
+                              'Prof. Aldo Maurício'
+                            )
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold bg-white text-slate-950 rounded-md hover:bg-slate-200"
+                        >
+                          <Download className="w-3 h-3" />
+                          Baixar PDF
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            downloadAsWord(
+                              pdfTitle.trim() || pdfConcurso.trim() || 'Apostila Prof. Aldo',
+                              pdfContent,
+                              'Prof. Aldo Maurício'
+                            )
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold bg-slate-800 text-white border border-slate-700 rounded-md hover:bg-slate-700"
+                        >
+                          <FileText className="w-3 h-3" />
+                          Baixar Word
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  <textarea
+                    rows={6}
+                    value={pdfContent}
+                    onChange={(e) => setPdfContent(e.target.value)}
+                    placeholder="Texto preparado que vai cair na prova (pode digitar, colar ou clicar em 'Puxar Conhecimentos')..."
+                    className="w-full px-3 py-2 text-xs font-mono border border-slate-700 rounded-lg bg-slate-900 text-slate-100 placeholder:text-slate-500"
+                  />
+                </div>
 
                 {pdfMsg && (
-                  <p className="text-xs font-semibold text-emerald-300 bg-emerald-950/60 border border-emerald-700 rounded-lg p-2.5">
-                    {pdfMsg}
-                  </p>
+                  <div
+                    className={`text-xs font-semibold rounded-lg p-2.5 border flex flex-wrap items-center justify-between gap-2 ${
+                      pdfIsError
+                        ? 'text-red-200 bg-red-950/60 border-red-700'
+                        : 'text-emerald-300 bg-emerald-950/60 border-emerald-700'
+                    }`}
+                  >
+                    <span>{pdfMsg}</span>
+                    {pdfIsError && onRequireAdminReauth && pdfMsg.includes('Sessão') && (
+                      <button
+                        type="button"
+                        onClick={onRequireAdminReauth}
+                        className="px-2.5 py-1 text-[11px] font-bold bg-amber-400 text-slate-950 rounded-md"
+                      >
+                        Reconectar Painel
+                      </button>
+                    )}
+                  </div>
                 )}
 
                 <button
@@ -1068,16 +1427,28 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => downloadAsPdf(aiGeneratedTitle, aiContent, 'Prof. Aldo Maurício')}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold bg-white text-slate-950 rounded-lg"
+                        onClick={() =>
+                          downloadAsPdf(
+                            aiGeneratedTitle.trim() || `${aiSubject} — ${aiConcurso}`,
+                            aiContent,
+                            'Prof. Aldo Maurício'
+                          )
+                        }
+                        className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold bg-white text-slate-950 rounded-lg hover:bg-slate-200"
                       >
                         <Download className="w-3.5 h-3.5" />
                         Baixar PDF
                       </button>
                       <button
                         type="button"
-                        onClick={() => downloadAsWord(aiGeneratedTitle, aiContent, 'Prof. Aldo Maurício')}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium bg-slate-800 text-white border border-slate-700 rounded-lg"
+                        onClick={() =>
+                          downloadAsWord(
+                            aiGeneratedTitle.trim() || `${aiSubject} — ${aiConcurso}`,
+                            aiContent,
+                            'Prof. Aldo Maurício'
+                          )
+                        }
+                        className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium bg-slate-800 text-white border border-slate-700 rounded-lg hover:bg-slate-700"
                       >
                         <FileText className="w-3.5 h-3.5" />
                         Baixar Word (.doc)
@@ -1133,18 +1504,33 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                   </div>
                   <button
                     type="button"
-                    disabled={!aiContent.trim()}
+                    disabled={!aiContent.trim() || aiPublishing}
                     onClick={() => void handlePublishGeneratedMaterial()}
                     className="py-2.5 px-4 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-500 rounded-lg disabled:opacity-40"
                   >
-                    Publicar na Plataforma
+                    {aiPublishing ? 'Publicando...' : 'Publicar na Plataforma'}
                   </button>
                 </div>
 
                 {aiStatusMsg && (
-                  <p className="text-xs font-medium text-emerald-200 bg-slate-950 border border-slate-800 p-3 rounded-lg">
-                    {aiStatusMsg}
-                  </p>
+                  <div
+                    className={`text-xs font-medium p-3 rounded-lg border flex flex-wrap items-center justify-between gap-2 ${
+                      aiIsError
+                        ? 'text-red-200 bg-red-950/60 border-red-700'
+                        : 'text-emerald-200 bg-emerald-950/50 border-emerald-700/70'
+                    }`}
+                  >
+                    <span>{aiStatusMsg}</span>
+                    {aiIsError && onRequireAdminReauth && aiStatusMsg.includes('sessão') && (
+                      <button
+                        type="button"
+                        onClick={onRequireAdminReauth}
+                        className="px-2.5 py-1 text-[11px] font-bold bg-amber-400 text-slate-950 rounded-md shrink-0"
+                      >
+                        Reconectar Painel
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
             </div>
@@ -1224,10 +1610,22 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                     ))}
                   </div>
                 </div>
+                {pkgStatusMsg && (
+                  <p
+                    className={`text-xs font-semibold rounded-lg p-2.5 border ${
+                      pkgIsError
+                        ? 'text-red-200 bg-red-950/60 border-red-700'
+                        : 'text-emerald-200 bg-emerald-950/60 border-emerald-700'
+                    }`}
+                  >
+                    {pkgStatusMsg}
+                  </p>
+                )}
+
                 <button
                   type="submit"
                   disabled={pkgSaving}
-                  className="w-full py-2.5 text-xs font-semibold bg-amber-400 hover:bg-amber-300 text-slate-950 rounded-lg"
+                  className="w-full py-2.5 text-xs font-semibold bg-amber-400 hover:bg-amber-300 text-slate-950 rounded-lg disabled:opacity-50"
                 >
                   {pkgSaving ? 'Salvando pacote...' : 'Adicionar Pacote na Loja'}
                 </button>
@@ -1238,30 +1636,85 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                   Pacotes e PDFs Ativos ({packages.length} pacotes · {materials.length} apostilas)
                 </h3>
                 <div className="space-y-2.5 max-h-[430px] overflow-y-auto pr-1">
-                  {packages.map((p) => (
-                    <div key={p.id} className="p-3.5 bg-slate-950 border border-slate-800 rounded-xl flex items-center justify-between gap-3">
-                      <div>
-                        <p className="text-sm font-semibold text-white">{p.title}</p>
-                        <p className="text-xs text-slate-400">
-                          {p.stateFocus} · {p.includedMaterialIds.length} PDFs · {formatCurrencyBRL(p.priceCents)}
-                        </p>
+                  {packages.map((p) => {
+                    const isEditing = editingPkgId === p.id;
+                    return (
+                      <div key={p.id} className="p-3.5 bg-slate-950 border border-slate-800 rounded-xl space-y-2.5">
+                        <div className="flex items-center justify-between gap-3">
+                          <div>
+                            <p className="text-sm font-semibold text-white">{p.title}</p>
+                            <p className="text-xs text-slate-400">
+                              {p.stateFocus} · {(p.includedMaterialIds || []).length} PDFs · {formatCurrencyBRL(p.priceCents)}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (isEditing) {
+                                  setEditingPkgId(null);
+                                } else {
+                                  setEditingPkgId(p.id);
+                                  setEditingPkgMatIds([
+                                    ...(p.includedMaterialIds || []),
+                                    ...materials.filter((m) => m.packageId === p.id).map((m) => m.id),
+                                  ].filter((v, idx, arr) => arr.indexOf(v) === idx));
+                                }
+                              }}
+                              className="px-2.5 py-1 text-xs font-medium rounded-lg bg-slate-800 text-amber-300 border border-slate-700 hover:bg-slate-700"
+                            >
+                              {isEditing ? 'Fechar' : 'Editar PDFs'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void updateDoc(doc(db, 'packages', p.id), {
+                                  active: !p.active,
+                                  updatedAt: serverTimestamp(),
+                                })
+                              }
+                              className={`px-3 py-1 text-xs font-medium rounded-lg ${
+                                p.active ? 'bg-emerald-900/70 text-emerald-200' : 'bg-slate-800 text-slate-300'
+                              }`}
+                            >
+                              {p.active ? 'Ativo' : 'Oculto'}
+                            </button>
+                          </div>
+                        </div>
+
+                        {isEditing && (
+                          <div className="pt-2 border-t border-slate-800 space-y-2">
+                            <div className="max-h-36 overflow-y-auto space-y-1 bg-slate-900 p-2.5 rounded-lg border border-slate-800">
+                              {materials.map((m) => (
+                                <label key={m.id} className="flex items-center gap-2 text-xs text-slate-200">
+                                  <input
+                                    type="checkbox"
+                                    checked={editingPkgMatIds.includes(m.id)}
+                                    onChange={(e) => {
+                                      if (e.target.checked) {
+                                        setEditingPkgMatIds((prev) => [...prev, m.id]);
+                                      } else {
+                                        setEditingPkgMatIds((prev) => prev.filter((id) => id !== m.id));
+                                      }
+                                    }}
+                                  />
+                                  <span className="truncate">{m.title}</span>
+                                </label>
+                              ))}
+                            </div>
+                            <button
+                              type="button"
+                              disabled={pkgSaving}
+                              onClick={() => void handleSavePackageMaterials(p)}
+                              className="px-3 py-1.5 text-xs font-semibold bg-emerald-500 hover:bg-emerald-400 text-slate-950 rounded-lg disabled:opacity-50"
+                            >
+                              Salvar PDFs do Pacote ({editingPkgMatIds.length})
+                            </button>
+                          </div>
+                        )}
                       </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void updateDoc(doc(db, 'packages', p.id), {
-                            active: !p.active,
-                            updatedAt: serverTimestamp(),
-                          })
-                        }
-                        className={`px-3 py-1 text-xs font-medium rounded-lg ${
-                          p.active ? 'bg-emerald-900/70 text-emerald-200' : 'bg-slate-800 text-slate-300'
-                        }`}
-                      >
-                        {p.active ? 'Ativo' : 'Oculto'}
-                      </button>
-                    </div>
-                  ))}
+                    );
+                  })}
                   {materials.map((m) => (
                     <div key={m.id} className="p-3.5 bg-slate-950 border border-slate-800 rounded-xl flex items-center justify-between gap-3">
                       <div className="min-w-0">
@@ -1381,6 +1834,17 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                 <h3 className="text-base font-semibold text-white">
                   Comprovantes Enviados pelos Alunos ({orders.length})
                 </h3>
+                {pixActionMsg && (
+                  <p
+                    className={`text-xs font-semibold rounded-lg p-2.5 border ${
+                      pixActionIsError
+                        ? 'text-red-200 bg-red-950/60 border-red-700'
+                        : 'text-emerald-200 bg-emerald-950/60 border-emerald-700'
+                    }`}
+                  >
+                    {pixActionMsg}
+                  </p>
+                )}
                 <div className="space-y-3 max-h-[450px] overflow-y-auto pr-1">
                   {orders.length === 0 ? (
                     <p className="text-xs text-slate-400">
@@ -1484,20 +1948,28 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
               </div>
 
               {studentActionMsg && (
-                <div className="p-3 bg-emerald-950/60 border border-emerald-600/70 rounded-xl flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-100">
+                <div
+                  className={`p-3 rounded-xl flex flex-wrap items-center justify-between gap-2 text-xs border ${
+                    studentActionIsError
+                      ? 'bg-red-950/60 border-red-700 text-red-100'
+                      : 'bg-emerald-950/60 border-emerald-600/70 text-emerald-100'
+                  }`}
+                >
                   <span>{studentActionMsg}</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void navigator.clipboard.writeText(studentActionMsg);
-                      setCopiedStudentMsg(true);
-                      setTimeout(() => setCopiedStudentMsg(false), 2000);
-                    }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold bg-emerald-400 text-slate-950 rounded-md shrink-0"
-                  >
-                    <Copy className="w-3 h-3" />
-                    {copiedStudentMsg ? 'Copiado!' : 'Copiar'}
-                  </button>
+                  {!studentActionIsError && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(studentActionMsg);
+                        setCopiedStudentMsg(true);
+                        setTimeout(() => setCopiedStudentMsg(false), 2000);
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold bg-emerald-400 text-slate-950 rounded-md shrink-0"
+                    >
+                      <Copy className="w-3 h-3" />
+                      {copiedStudentMsg ? 'Copiado!' : 'Copiar'}
+                    </button>
+                  )}
                 </div>
               )}
 

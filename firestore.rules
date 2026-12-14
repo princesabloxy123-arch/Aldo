@@ -338,8 +338,14 @@ service cloud.firestore {
           isAdmin() ||
           get(/databases/$(database)/documents/materials/$(materialId)).data.isFree == true ||
           (
-            isVerifiedUser() &&
-            exists(/databases/$(database)/documents/entitlements/$(request.auth.uid + '_' + materialId))
+            isVerifiedUser() && (
+              exists(/databases/$(database)/documents/entitlements/$(request.auth.uid + '_' + materialId)) ||
+              (
+                get(/databases/$(database)/documents/materials/$(materialId)).data.packageId is string &&
+                get(/databases/$(database)/documents/materials/$(materialId)).data.packageId.size() > 0 &&
+                exists(/databases/$(database)/documents/entitlements/$(request.auth.uid + '_' + get(/databases/$(database)/documents/materials/$(materialId)).data.packageId))
+              )
+            )
           )
         );
         allow list: if false;

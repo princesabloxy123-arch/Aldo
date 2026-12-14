@@ -12,7 +12,14 @@ import {
 } from '../lib/firebase';
 import { downloadCertificatePdf } from '../lib/exporters';
 import { BRAZIL_STATES } from '../data/brazilStates';
-import type { HonorCertificate, PaymentOrder, UserProfile } from '../types';
+import type {
+  HonorCertificate,
+  PaymentOrder,
+  StudyMaterial,
+  StudyPackage,
+  UserEntitlement,
+  UserProfile,
+} from '../types';
 
 interface AuthStudentModalProps {
   open: boolean;
@@ -22,11 +29,15 @@ interface AuthStudentModalProps {
   isAdmin: boolean;
   aldoOnline: boolean;
   orders: PaymentOrder[];
+  entitlements?: UserEntitlement[];
+  packages?: StudyPackage[];
+  materials?: StudyMaterial[];
   certificates: HonorCertificate[];
   onGoogleLogin: () => Promise<void>;
   onLogout: () => Promise<void>;
   onOpenAdminPanel: () => void;
   onOpenAdminLogin: () => void;
+  onOpenDownloads?: () => void;
   onEnterClassroom: () => void;
 }
 
@@ -38,11 +49,15 @@ export const AuthStudentModal: React.FC<AuthStudentModalProps> = ({
   isAdmin,
   aldoOnline,
   orders,
+  entitlements = [],
+  packages = [],
+  materials = [],
   certificates,
   onGoogleLogin,
   onLogout,
   onOpenAdminPanel,
   onOpenAdminLogin,
+  onOpenDownloads,
   onEnterClassroom,
 }) => {
   const [name, setName] = useState('');
@@ -250,6 +265,53 @@ export const AuthStudentModal: React.FC<AuthStudentModalProps> = ({
                 </span>
               )}
             </div>
+
+            {entitlements.length > 0 && (
+              <div className="p-4 bg-slate-950 border border-amber-700/60 rounded-xl space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-bold text-amber-300">
+                      Seus Pacotes e Apostilas Liberados ({entitlements.length})
+                    </p>
+                    {userProfile?.downloadPassword && (
+                      <p className="text-[11px] text-slate-300 mt-0.5">
+                        Sua senha de download:{' '}
+                        <strong className="font-mono text-white">
+                          {userProfile.downloadPassword}
+                        </strong>
+                      </p>
+                    )}
+                  </div>
+                  {onOpenDownloads && (
+                    <button
+                      type="button"
+                      onClick={onOpenDownloads}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-amber-400 hover:bg-amber-300 text-slate-950 rounded-lg transition-colors"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Baixar PDFs / Word
+                    </button>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {entitlements.map((ent) => {
+                    const label =
+                      ent.itemType === 'package'
+                        ? packages.find((p) => p.id === ent.itemId)?.title || ent.itemId
+                        : materials.find((m) => m.id === ent.itemId)?.title || ent.itemId;
+                    return (
+                      <span
+                        key={ent.id}
+                        className="px-2 py-1 text-[11px] bg-slate-900 border border-slate-800 rounded text-emerald-200 truncate max-w-[260px]"
+                      >
+                        {ent.itemType === 'package' ? 'Pacote: ' : ''}
+                        {label}
+                      </span>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             <form onSubmit={handleSaveProfile} className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
